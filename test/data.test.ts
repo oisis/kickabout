@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { TEAMS, LEAGUE_COUNTRIES, CLUBS_PER_DIVISION, leagueTeams, nationTeams } from '../src/data.ts';
+import { TEAMS, LEAGUE_COUNTRIES, CLUBS_PER_DIVISION, leagueTeams, nationTeams, team, kitsFor, keepersFor, colourGap, MIN_GAP, type TeamDef } from '../src/data.ts';
 import { PRESETS } from '../src/competition.ts';
 import { newCareer, finishStep } from '../src/career.ts';
 
@@ -39,4 +39,23 @@ test('a career season in every country moves two clubs up and two down between e
       assert.deepEqual([up.length, down.length], [2, 2], `${code} ${d}`);
     }
   }
+});
+
+test('no pairing of built-in teams has shirts that look alike', () => {
+  const looks = [...new Map(TEAMS.map((t) => [JSON.stringify([t.kits, t.keeper]), t])).values()];
+  for (const home of looks) for (const away of looks) {
+    const kits = kitsFor(home, away), keepers = keepersFor(home, away, kits);
+    const shirts = [kits[0].shirt, kits[1].shirt, ...keepers];
+    for (let i = 0; i < 4; i++) for (let j = i + 1; j < 4; j++) {
+      if (colourGap(shirts[i], shirts[j]) < MIN_GAP) assert.fail(`${home.id} v ${away.id}: ${shirts.join(' ')}`);
+    }
+  }
+});
+
+test('kits change only on a clash', () => {
+  const red = (id: string, shirt: string): TeamDef => ({ ...team(id), kits: [{ shirt, shorts: '#f8fafc' }, { shirt: '#f8fafc', shorts: shirt }] });
+  const a = red('n-es', '#dc2626'), b = red('n-be', '#b91c1c');
+  assert.deepEqual(kitsFor(a, b), [a.kits[0], b.kits[1]]);
+  const fr = team('n-fr'), nl = team('n-nl');
+  assert.deepEqual(kitsFor(fr, nl), [fr.kits[0], nl.kits[0]]);
 });

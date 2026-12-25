@@ -180,10 +180,41 @@ export function value(p: Skills): number {
   return Math.round((15 + r * r * r * 6) / 10) * 10; // rating 5 ≈ 0.8 mln, 9 ≈ 4.4 mln
 }
 
-/** Second kit when the first kits are too alike. */
+// CIE Lab ΔE with a* (the red–green axis, lost to most colour-blind players) weighted down,
+// so lightness and blue–yellow decide. No grass check: the figures have dark outlines.
+function lab(hex: string) {
+  const c = parseInt(hex.slice(1), 16);
+  const [r, g, b] = [c >> 16, (c >> 8) & 255, c & 255].map((v) => (v > 10 ? ((v / 255 + 0.055) / 1.055) ** 2.4 : v / 255 / 12.92));
+  const f = (v: number) => (v > 0.008856 ? Math.cbrt(v) : 7.787 * v + 16 / 116);
+  const x = f((0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047), y = f(0.2126 * r + 0.7152 * g + 0.0722 * b), z = f((0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883);
+  return [116 * y - 16, 0.3 * 500 * (x - y), 200 * (y - z)];
+}
+
+/** Shirts closer than this look alike: shades of one hue, or red against green of similar lightness. */
+export const MIN_GAP = 40;
+export const colourGap = (p: string, q: string) => { const a = lab(p), b = lab(q); return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]); };
+const differs = (shirt: string, others: string[]) => others.every((o) => colourGap(shirt, o) >= MIN_GAP);
+
+const NEUTRAL: Kit[] = [{ shirt: '#f8fafc', shorts: '#111827' }, { shirt: '#111827', shorts: '#f8fafc' }, { shirt: '#facc15', shorts: '#111827' }];
+
+/** First pair of kits that do not look alike: the home side gives up its home kit only when the away side has no other. */
 export function kitsFor(home: TeamDef, away: TeamDef): [Kit, Kit] {
-  const a = home.kits[0], b = away.kits[0];
-  return [a, a.shirt === b.shirt || a.shirt === b.shorts ? away.kits[1] : b];
+  for (const a of home.kits) {
+    const b = away.kits.find((k) => differs(k.shirt, [a.shirt]));
+    if (b) return [a, b];
+  }
+  const a = home.kits[0];
+  return [a, NEUTRAL.find((k) => differs(k.shirt, [a.shirt])) ?? NEUTRAL[0]];
+}
+
+/** Goalkeepers' shirts: the team's own, unless it looks like an outfield shirt or the other keeper's. */
+export function keepersFor(home: TeamDef, away: TeamDef, kits: Kit[]): string[] {
+  const taken = kits.map((k) => k.shirt);
+  return [home, away].map((x) => {
+    const shirt = [x.keeper, ...KEEPERS, ...NEUTRAL.map((k) => k.shirt)].find((c) => differs(c, taken)) ?? x.keeper;
+    taken.push(shirt);
+    return shirt;
+  });
 }
 
 /** Best eleven for a formation: fill each slot's line with the best free player of that line. */
