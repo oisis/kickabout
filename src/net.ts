@@ -30,7 +30,7 @@ export class Net {
    */
   constructor(url: string, join: { room?: string; config: Record<string, unknown>; token?: string; watch?: string } = { config: {} }) {
     this.ws = new WebSocket(url);
-    this.ws.onopen = () => this.send(join.watch ? { t: 'watch', id: join.watch } : { t: 'join', sim: SIM_VERSION, ...join });
+    this.ws.onopen = () => this.send(join.watch ? { t: 'watch', sim: SIM_VERSION, id: join.watch } : { t: 'join', sim: SIM_VERSION, ...join });
     this.ws.onmessage = (e) => { try { this.receive(JSON.parse(String(e.data))); } catch { /* ignore malformed */ } };
     this.ws.onerror = () => { this.message ||= t('Nie można połączyć z serwerem'); };
     this.ws.onclose = () => { this.message ||= t('Połączenie zerwane'); this.status = 'closed'; };

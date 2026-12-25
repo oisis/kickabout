@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import { startServer } from '../server/server.ts';
 import { Net } from '../src/net.ts';
-import { newMatch, step, type State } from '../src/sim.ts';
+import { newMatch, step, SIM_VERSION, type State } from '../src/sim.ts';
 import { onlineMatch, TEAMS } from '../src/data.ts';
 import { cpuInput } from '../src/ai.ts';
 
@@ -26,7 +26,7 @@ function players(url: string, config: Record<string, unknown>[]) {
 function spectator(url: string, id: string) {
   const ws = new WebSocket(url), frames = new Map<number, number[]>();
   const fan = { s: null as State | null, msgs: [] as any[], ws };
-  ws.onopen = () => ws.send(JSON.stringify({ t: 'watch', id }));
+  ws.onopen = () => ws.send(JSON.stringify({ t: 'watch', sim: SIM_VERSION, id }));
   ws.onmessage = (e) => {
     const m = JSON.parse(String(e.data)); fan.msgs.push(m);
     if (m.t === 'watch') fan.s = m.state;
@@ -91,4 +91,17 @@ test('fan zone: hidden matches and private rooms without permission are not list
   await until(() => fan.msgs.length > 0, () => {});
   assert.deepEqual(fan.msgs[0], { t: 'bye', why: 'no-match' });
   for (const n of [...hidden.peers.map((p) => p.net), host, guest, host2, guest2]) n.close();
+});
+
+test('fan zone: a spectator with an older game, which sends no version or another one, is told to update', async (t) => {
+  const http = startServer(0);
+  t.after(() => { http.closeAllConnections(); http.close(); });
+  await once(http, 'listening');
+  const port = (http.address() as AddressInfo).port;
+  for (const sim of [undefined, SIM_VERSION - 1]) {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}`);
+    ws.onopen = () => ws.send(JSON.stringify({ t: 'watch', sim, id: 'none' }));
+    const reply = await new Promise<any>((r) => { ws.onmessage = (e) => r(JSON.parse(String(e.data))); });
+    assert.deepEqual(reply, { t: 'bye', why: 'update' }, `sim ${sim}`);
+  }
 });

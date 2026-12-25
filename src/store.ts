@@ -1,6 +1,6 @@
 // Persistence in localStorage (options, highlights, competitions, careers, edits).
 // Every access tolerates missing or blocked storage: the game must still run.
-import type { State } from './sim.ts';
+import { SIM_VERSION, type State } from './sim.ts';
 import type { Kit, TeamDef } from './data.ts';
 import { lang } from './i18n.ts';
 
@@ -25,7 +25,10 @@ export const DEFAULT_OPTIONS: Options = { minutes: 5, extraTime: false, penaltie
 
 /** What a renderer needs to show a match: names and kits (kept beside, not inside, the sim state). */
 export interface MatchInfo { names: string[]; shorts: string[]; kits: Kit[]; keepers: string[]; players: string[][]; sponsors?: string[][] }
-export interface Highlight { info: MatchInfo; title: string; start: State; inputs: number[][] }
+/** `sim`: the SIM_VERSION that recorded it (missing before 3). */
+export interface Highlight { info: MatchInfo; title: string; start: State; inputs: number[][]; sim?: number }
+/** Another simulation version would replay the inputs into a different scene, or crash on the state. */
+export const playable = (h: Highlight) => h.sim === SIM_VERSION;
 
 function load<T>(key: string, fallback: T): T {
   try {

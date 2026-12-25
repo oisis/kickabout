@@ -9,7 +9,7 @@ import type { AddressInfo } from 'node:net';
 import { startServer } from '../server/server.ts';
 import { accounts } from '../server/accounts.ts';
 import { clubs } from '../server/clubs.ts';
-import { newMatch, step, type MatchSetup } from '../src/sim.ts';
+import { newMatch, step, SIM_VERSION, type MatchSetup } from '../src/sim.ts';
 import { teamSetup, onlineMatch } from '../src/data.ts';
 import { cpuInput } from '../src/ai.ts';
 import { START_COINS, playerPrice, BUY_MARKUP, SELL_RATE, SPONSOR_MIN, KIT_PRICE } from '../src/economy.ts';
@@ -128,9 +128,9 @@ test('a match against the computer pays only after the server replays it', async
   await once(http, 'listening');
   const base = `http://127.0.0.1:${(http.address() as AddressInfo).port}`;
   const ala = await player(base, 'Ala');
-  assert.equal((await ala.call('/me/matches', {})).data.error, 'no-club');
+  assert.equal((await ala.call('/me/matches', { sim: SIM_VERSION })).data.error, 'no-club');
   await ala.call('/me/club', { name: 'Orły Kickabout', short: 'ORK' });
-  const m = (await ala.call('/me/matches', { minutes: 5 })).data;
+  const m = (await ala.call('/me/matches', { minutes: 5, sim: SIM_VERSION })).data;
   assert.ok(m.id && m.seed && m.home.name === 'Orły Kickabout', JSON.stringify(m).slice(0, 200));
 
   // The "player" is the computer AI on our side; record its input words like the game does.
@@ -139,14 +139,14 @@ test('a match against the computer pays only after the server replays it', async
   while (s.phase !== 'end') { const w = cpuInput(s, 0); words.push(w); step(s, [w, s.paused ? 0 : cpuInput(s, 1)]); }
 
   // Cutting the match short is refused, and a match id is good for one attempt only.
-  const cheat = await ala.call(`/me/matches/${m.id}`, { inputs: rle(words.slice(0, 1000)) });
+  const cheat = await ala.call(`/me/matches/${m.id}`, { inputs: rle(words.slice(0, 1000)), sim: SIM_VERSION });
   assert.equal(cheat.data.error, 'incomplete');
-  assert.equal((await ala.call(`/me/matches/${m.id}`, { inputs: rle(words) })).status, 404);
+  assert.equal((await ala.call(`/me/matches/${m.id}`, { inputs: rle(words), sim: SIM_VERSION })).status, 404);
 
-  const m2 = (await ala.call('/me/matches', { minutes: 5 })).data;
+  const m2 = (await ala.call('/me/matches', { minutes: 5, sim: SIM_VERSION })).data;
   const s2 = newMatch(m2.seed, { ...setup, teams: [teamSetup(m2.home), teamSetup(m2.away)], pitch: m2.pitch }), w2: number[] = [];
   while (s2.phase !== 'end') { const w = cpuInput(s2, 0); w2.push(w); step(s2, [w, s2.paused ? 0 : cpuInput(s2, 1)]); }
-  const done = await ala.call(`/me/matches/${m2.id}`, { inputs: rle(w2) });
+  const done = await ala.call(`/me/matches/${m2.id}`, { inputs: rle(w2), sim: SIM_VERSION });
   assert.equal(done.status, 200, JSON.stringify(done.data));
   assert.deepEqual(done.data.score, s2.score, 'the server got the same result');
   assert.ok(done.data.reward >= 10);
@@ -260,3 +260,27 @@ for (const gone of [0, 1]) {
     assert.deepEqual(db.prepare("SELECT amount FROM ledger WHERE kind = 'reward-online'").all().map((r) => r.amount), [paid]);
   });
 }
+
+test('a prize match from an older game is refused at the start and at the result, costing nothing', async (t) => {
+  const file = join(mkdtempSync(join(tmpdir(), 'kickabout-')), 'db');
+  const http = startServer(0, { devLogin: true, db: file });
+  t.after(() => { http.closeAllConnections(); http.close(); rmSync(join(file, '..'), { recursive: true }); });
+  await once(http, 'listening');
+  const ala = await player(`http://127.0.0.1:${(http.address() as AddressInfo).port}`, 'Ala');
+  await ala.call('/me/club', { name: 'Orły Kickabout', short: 'ORK' });
+  const db = new DatabaseSync(file);
+  t.after(() => db.close());
+  const matches = () => db.prepare('SELECT done FROM cpu_matches').all().map((r) => r.done);
+  const old = [undefined, SIM_VERSION - 1];
+
+  for (const sim of old) assert.deepEqual(await ala.call('/me/matches', { minutes: 5, sim }), { status: 409, data: { error: 'update' } });
+  assert.deepEqual(matches(), [], 'no match was started');
+
+  // A match that straddles a deployment: the old result is refused and the match stays open.
+  const m = (await ala.call('/me/matches', { minutes: 5, sim: SIM_VERSION })).data;
+  const before = await ala.me();
+  for (const sim of old) assert.deepEqual(await ala.call(`/me/matches/${m.id}`, { inputs: [], sim }), { status: 409, data: { error: 'update' } });
+  assert.deepEqual(matches(), [0]);
+  const after = await ala.me();
+  assert.deepEqual([after.coins, after.rewardsLeft], [before.coins, before.rewardsLeft]);
+});

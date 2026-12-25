@@ -235,7 +235,10 @@ export function startServer(port: number, opts: AccountOptions & { voice?: Voice
         const m = matches.get(ws);
         if (m) onMessage(ws, m, msg);
         else if (fans.isWatching(ws) || lobbyOf.has(ws) || waiting?.ws === ws) return; // one role per socket
-        else if (msg.t === 'join' && msg.sim !== SIM_VERSION) { send(ws, { t: 'bye', why: 'update' }); ws.close(); } // an older or newer game would not stay in sync
+        else if ((msg.t === 'join' || msg.t === 'watch') && msg.sim !== SIM_VERSION) { // an older or newer game would not stay in sync
+          if (msg.t === 'watch') counters.inc('watch_requests', { result: 'refused' });
+          send(ws, { t: 'bye', why: 'update' }); ws.close();
+        }
         else if (msg.t === 'join') enterLobby(ws, msg);
         else if (msg.t === 'watch') counters.inc('watch_requests', { result: fans.watch(ws, msg.id) ? 'ok' : 'refused' });
       } catch (e) {

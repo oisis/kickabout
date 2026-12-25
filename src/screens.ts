@@ -2,7 +2,7 @@
 import { FORMATIONS, PITCHES, CMD_SUB, CMD_TACTIC, cmd, lineOf, minute, subAllowed, type State } from './sim.ts';
 import { TEAMS, POS, LEAGUE_COUNTRIES, leagueLabel, type TeamDef, team, rating, pickLineup, onlineMatch } from './data.ts';
 import { type MatchRun, type Side, makeSpec, choosePitch } from './match.ts';
-import { type Options, options, saveOptions, minuteOptions, MATCH_MINUTES, highlights, deleteHighlight, addHighlights, download, upload, customTeams, customTactics, type Highlight } from './store.ts';
+import { type Options, options, saveOptions, minuteOptions, MATCH_MINUTES, highlights, deleteHighlight, addHighlights, playable, download, upload, customTeams, customTactics, type Highlight } from './store.ts';
 import { statRows } from './render.ts';
 import { Net, savedServer, serverUrl, siteUrl, liveServer } from './net.ts';
 import { h, show, title, btn, row, back, select, toggle, input, table, toast } from './ui.ts';
@@ -251,6 +251,7 @@ export function controlsHelp(back: () => void) {
 
 function playAll(app: App, list: Highlight[], done: () => void, i = 0) {
   if (i >= list.length) return done();
+  if (!playable(list[i])) return playAll(app, list, done, i + 1);
   app.playHighlight(list[i], () => playAll(app, list, done, i + 1));
 }
 
@@ -258,10 +259,10 @@ export function highlightsScreen(app: App) {
   const list = highlights();
   show(
     title(tr('Najlepsze momenty'), list.length ? tr('Zapisane automatycznie po meczach') : tr('Brak zapisanych goli')),
-    list.length > 0 && btn(tr('▶ Odtwórz wszystkie'), () => playAll(app, list, () => highlightsScreen(app)), 'primary'),
+    list.some(playable) && btn(tr('▶ Odtwórz wszystkie'), () => playAll(app, list, () => highlightsScreen(app)), 'primary'),
     h('ul', { className: 'list' }, ...list.map((x, i) => h('li', {},
-      h('span', {}, x.title),
-      btn('▶', () => app.playHighlight(x, () => highlightsScreen(app))),
+      h('span', {}, x.title, !playable(x) && h('small', {}, ` (${tr('nie do odtworzenia')})`)),
+      playable(x) && btn('▶', () => app.playHighlight(x, () => highlightsScreen(app))),
       btn('✕', () => { deleteHighlight(i); highlightsScreen(app); }, 'ghost'),
     ))),
     row(

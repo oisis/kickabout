@@ -260,7 +260,7 @@ test('a socket has one role: a spectator watches one match, once, and frees the 
     players.push(a, join());
     assert.equal((await a.next()).t, 'start');
   }
-  const [first, second] = (await get('/live')).map((m: any) => JSON.stringify({ t: 'watch', id: m.id }));
+  const [first, second] = (await get('/live')).map((m: any) => JSON.stringify({ t: 'watch', sim: SIM_VERSION, id: m.id }));
   const fan = open(first);
   assert.equal((await fan.next()).t, 'watch');
   for (const msg of [first, first, second, JSON.stringify({ t: 'join', sim: SIM_VERSION })]) fan.ws.send(msg);
@@ -314,7 +314,7 @@ test('a failing hourly sweep is logged, not fatal', LIMIT, async (t) => {
 
 test('a refused socket is not listened to while it closes', LIMIT, async (t) => {
   const { open, port } = await hostile(t);
-  const watch = JSON.stringify({ t: 'watch', id: 'none' });
+  const watch = JSON.stringify({ t: 'watch', sim: SIM_VERSION, id: 'none' });
   const fan = open(watch);
   fan.ws.addEventListener('open', () => { for (let i = 0; i < 5; i++) fan.ws.send(watch); });
   assert.equal((await fan.next()).why, 'no-match');

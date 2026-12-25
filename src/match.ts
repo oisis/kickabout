@@ -1,7 +1,7 @@
 // Runs one match: feeds the simulation (local players, CPU or the lockstep
 // server), records inputs for replays and highlights, and derives sounds from
 // state changes so the simulation itself stays pure.
-import { newMatch, step, minute, TICK_HZ, CMD_PAUSE, HASH_EVERY, cmd, isqrt, H, type State, type MatchSetup } from './sim.ts';
+import { newMatch, step, minute, TICK_HZ, CMD_PAUSE, HASH_EVERY, SIM_VERSION, cmd, isqrt, H, type State, type MatchSetup } from './sim.ts';
 import { type TeamDef, kitsFor, teamSetup } from './data.ts';
 import { type Options, customTactics } from './store.ts';
 import { cpuInput } from './ai.ts';
@@ -124,7 +124,7 @@ export class MatchRun {
   clip(from: number, title: string): Highlight | null {
     const start = [...this.snaps].reverse().find((x) => x.frame <= from) ?? this.snaps[0];
     if (!start) return null;
-    return { info: this.info, title, start: structuredClone(start), inputs: this.log.slice(start.frame - this.logStart) };
+    return { info: this.info, title, start: structuredClone(start), inputs: this.log.slice(start.frame - this.logStart), sim: SIM_VERSION };
   }
 
   play(h: Highlight) {

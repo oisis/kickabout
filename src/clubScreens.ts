@@ -3,6 +3,7 @@
 // a club and prize matches against the computer that the server verifies.
 import { POS, LEAGUE_COUNTRIES, leagueLabel, teamSetup, type TeamDef, type PlayerDef } from './data.ts';
 import { makeSpec } from './match.ts';
+import { SIM_VERSION } from './sim.ts';
 import { options, minuteOptions } from './store.ts';
 import { api, setToken, rle } from './api.ts';
 import { KIT_PRICE } from './economy.ts';
@@ -22,6 +23,7 @@ const ERRORS: Record<string, string> = {
   coins: tr('Za mało monet'), 'has-club': tr('Masz już klub'), 'no-club': tr('Najpierw załóż albo kup klub'), 'squad-small': tr('Za mały skład (minimum 14)'),
   'squad-full': tr('Pełny skład (maksimum 22)'), 'last-keeper': tr('Drużyna musi mieć bramkarza'), changed: tr('Oferta jest już nieaktualna'), limit: tr('Wykorzystano dzienny limit meczów o nagrodę'),
   unchanged: tr('Nic się nie zmieniło'), name: tr('Nazwa: 3–24 znaki'), short: tr('Skrót: 3 litery'), amount: tr('Za mała kwota'), incomplete: tr('Mecz nie został dokończony'),
+  update: tr('Zaktualizuj grę — ta wersja nie pasuje do serwera'),
 };
 const fail = (r: { status: number; data: unknown }) => toast(r.status === 0 ? tr('Brak połączenia z serwerem') : ERRORS[(r.data as { error?: string }).error ?? ''] ?? tr('Coś poszło nie tak'));
 const ask = (text: string, value: number) => { const v = prompt(text, String(value)); return v === null ? null : Math.round(Number(v)); };
@@ -224,7 +226,7 @@ function prizeMatch(app: App, d: MyClub, opponent?: string) {
     title(tr('Mecz o nagrodę'), tr('Pozostało dziś: {0}. Wynik sprawdza serwer, więc mecz trzeba dograć do końca.', d.rewardsLeft.cpu)),
     select(tr('Długość meczu'), minutes, minuteOptions(), (v) => { minutes = v; }),
     btn(opponent ? tr('Graj!') : tr('Losuj rywala o podobnej sile i graj'), async () => {
-      const r = await api<{ id: string; seed: number; minutes: number; pitch: number; home: TeamDef; away: TeamDef; reward: { win: number; draw: number } }>('/me/matches', { minutes, opponent });
+      const r = await api<{ id: string; seed: number; minutes: number; pitch: number; home: TeamDef; away: TeamDef; reward: { win: number; draw: number } }>('/me/matches', { minutes, opponent, sim: SIM_VERSION });
       if (r.status !== 200) return fail(r);
       const m = r.data;
       toast(tr('Nagroda: wygrana {0}, remis {1}', coins(m.reward.win), coins(m.reward.draw)));
@@ -233,7 +235,7 @@ function prizeMatch(app: App, d: MyClub, opponent?: string) {
       spec.record = true;
       app.startMatch(spec, async (_s, run) => {
         show(title(tr('Sprawdzanie wyniku…')));
-        const x = await api<{ score: number[]; reward: number; coins: number }>(`/me/matches/${m.id}`, { inputs: rle(run.recorded) });
+        const x = await api<{ score: number[]; reward: number; coins: number }>(`/me/matches/${m.id}`, { inputs: rle(run.recorded), sim: SIM_VERSION });
         if (x.status !== 200) { fail(x); return clubMenu(app); }
         show(
           title(tr('Nagroda: {0}', coins(x.data.reward)), `${m.home.short} ${x.data.score[0]}:${x.data.score[1]} ${m.away.short} • ${tr('stan konta: {0}', coins(x.data.coins))}`),

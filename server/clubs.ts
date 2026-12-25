@@ -9,7 +9,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { randomBytes, randomInt } from 'node:crypto';
 import { TEAMS, type TeamDef, type PlayerDef, teamSetup, makePlayers } from '../src/data.ts';
-import { newMatch, step, type MatchSetup } from '../src/sim.ts';
+import { newMatch, step, SIM_VERSION, type MatchSetup } from '../src/sim.ts';
 import { cpuInput } from '../src/ai.ts';
 import { matchMinutes } from '../src/store.ts';
 import * as E from '../src/economy.ts';
@@ -303,7 +303,9 @@ export function clubs(db: DatabaseSync, now = () => Date.now()) {
         send(200, { ok: true, coins: coins(u) });
       } else if (path === '/me/matches' && method === 'POST') {
         // A match against the computer that pays prize money once the server has replayed it.
-        const u = need(), b = await c.body(), own = mine(u) ?? fail('no-club');
+        const u = need(), b = await c.body();
+        if (b.sim !== SIM_VERSION) fail('update'); // another version's inputs would replay into another match
+        const own = mine(u) ?? fail('no-club');
         if (rewardsToday(u, 'cpu') >= E.DAILY_REWARDS.cpu) fail('limit');
         let opp: Club | null = typeof b.opponent === 'string' ? club(b.opponent) : null;
         if (!opp) { // a computer club of similar strength
@@ -317,6 +319,7 @@ export function clubs(db: DatabaseSync, now = () => Date.now()) {
         send(200, { id, seed, ...setup, reward: { win: E.matchReward(E.teamRating(own.team), E.teamRating(opp!.team), 1, 0, false), draw: E.matchReward(E.teamRating(own.team), E.teamRating(opp!.team), 0, 0, false) } });
       } else if ((m = path.match(/^\/me\/matches\/([0-9a-f]{16})$/)) && method === 'POST') {
         const u = need(), b = await c.body(2_000_000);
+        if (b.sim !== SIM_VERSION) fail('update'); // checked again (a deployment may fall mid-match), before the match is used up
         const r = db.prepare('SELECT * FROM cpu_matches WHERE id = ? AND user_id = ? AND done = 0 AND created > ?').get(m[1], u, now() - 6 * 3600_000) as { seed: number; setup: string; own: number; opp: number } | undefined ?? fail('match');
         db.prepare('UPDATE cpu_matches SET done = 1 WHERE id = ?').run(m[1]); // one attempt per match
         const setup = JSON.parse(r.setup), s = newMatch(r.seed, cpuSetup(setup));
