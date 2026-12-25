@@ -88,7 +88,7 @@ test('clubs: create, buy and sell, swap, offers that need consent, sponsors, buy
   assert.equal((await bob.me()).coins, START_COINS + 300);
   assert.ok((await ala.me()).club.team.players.some((p: any) => p.name === wanted.name));
   // A swap offer that Bob turns down changes nothing.
-  const swapOffer = await ala.call(`/clubs/${b.club.id}/swap`, { give: cheapest.name, take: b.club.players[0].name });
+  const swapOffer = await ala.call(`/clubs/${b.club.id}/swap`, { give: takeP.name, take: b.club.players[0].name });
   assert.ok(swapOffer.data.offer);
   await bob.call(`/offers/${swapOffer.data.offer}/reject`, {});
   assert.equal((await bob.me()).offers.length, 0);
