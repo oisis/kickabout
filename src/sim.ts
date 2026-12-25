@@ -104,7 +104,7 @@ export interface State {
   set?: { type: RestartType | 'kickoff'; team: number; idx: number; x: number; y: number; wait: number; taken: number; indirect?: boolean } | null;
   /** Penalty in progress; `dive` is the side the keeper guesses at the kick (-1, 0, 1); `wait` frames before it. */
   pk: { team: number; idx: number; kicked: number; t: number; dive: number; wait: number } | null;
-  so: { goals: number[]; taken: number[]; turn: number; next: number[] } | null; // shootout
+  so: { goals: number[]; taken: number[]; turn: number } | null; // shootout
   score: number[];
   teams: Player[][];
   ball: Ball;
@@ -718,7 +718,7 @@ function live(s: State, inputs: readonly number[]) {
         p.down--; p.vx = p.vy = 0;
       } else if (frozen) {
         p.vx = p.vy = 0;
-      } else if (i === 0) keeper(s, t);
+      } else if (i === 0 && !takes(s, t, i)) keeper(s, t);
       else if (i === s.controlled[t]) control(s, t, p, inputs[t] | 0);
       else if (i === helper) steer(p, b.x, b.y, div(runSpeed(s, p) * 9, 10));
       else {
@@ -787,16 +787,28 @@ function endPeriod(s: State) {
 
 function startShootout(s: State) {
   s.period = 4;
-  s.so = { goals: [0, 0], taken: [0, 0], turn: rnd(s, 2), next: [STRIKER, STRIKER] };
+  s.so = { goals: [0, 0], taken: [0, 0], turn: rnd(s, 2) };
   setupPenalty(s);
 }
+
+/**
+ * Law 10: the order of team t's takers, best shooters first, round after round. The side with more men
+ * leaves out its weakest ones, never the keeper.
+ */
+function kickers(s: State, t: number): number[] {
+  const men = s.teams[t], equal = s.teams[1 - t].filter(active).length;
+  const order = men.map((_, i) => i).filter((i) => active(men[i])).sort((a, b) => men[b].sh - men[a].sh || a - b);
+  for (let k = order.length - 1; order.length > equal; k--) if (order[k]) order.splice(k, 1);
+  return order;
+}
+
+/** Man i of team t is taking a penalty: a keeper who does (in a shoot-out) is no keeper meanwhile. */
+const takes = (s: State, t: number, i: number) => s.pk?.team === t && s.pk.idx === i;
 
 function setupPenalty(s: State) {
   const so = s.so!, t = so.turn;
   s.sides = t === 0 ? [-1, 1] : [1, -1]; // shooter always attacks the goal at y = 0
-  while (s.teams[t][so.next[t]].off || so.next[t] === 0) so.next[t] = so.next[t] <= 1 ? STRIKER : so.next[t] - 1;
-  const idx = so.next[t];
-  so.next[t] = idx <= 1 ? STRIKER : idx - 1;
+  const order = kickers(s, t), idx = order[so.taken[t] % order.length];
   for (let tt = 0; tt < 2; tt++) {
     s.teams[tt].forEach((p, i) => {
       if (p.off) return;
@@ -1038,7 +1050,7 @@ function keeper(s: State, t: number) {
 
 function keeperSave(s: State, t: number) {
   const k = s.teams[t][0], b = s.ball, gy = ownGoalY(s, t);
-  if (k.off || s.ownerTeam === t || k.down || barred(s, t, 0)) return;
+  if (k.off || s.ownerTeam === t || k.down || barred(s, t, 0) || takes(s, t, 0)) return;
   // Even a keeper who is still recovering blocks a ball struck straight at his body: it bounces off.
   if (k.cool && s.ownerTeam < 0 && b.z < 2 * M && dist2(k, b.x, b.y) < 380 * 380 && Math.abs(b.vy) > 120) {
     b.vy = atk(s, t) * Math.max(120, div(Math.abs(b.vy) * 3, 10)); b.vx = div(b.vx * 5, 10) + (b.x >= k.x ? 90 : -90); b.vz = 30; // away from goal

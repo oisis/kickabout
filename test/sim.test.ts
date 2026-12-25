@@ -991,6 +991,78 @@ test('shoot-out: the kick goes forward, the keeper is on his line and the others
   }
 });
 
+/** Plays on until a keeper is the taker. */
+function keepersKick(s: State) {
+  for (let n = 0; s.pk!.idx && n < 25; n++) nextKick(s);
+  assert.equal(s.pk!.idx, 0, 'the keeper never kicks');
+}
+
+/** A shoot-out with `off` men of team 1 sent off before it. */
+function shootout(seed: number, off = 0): State {
+  const s = newMatch(seed, setup({ penalties: true }));
+  for (let i = 1; i <= off; i++) Object.assign(s.teams[1][i], { off: 1, x: -4 * M });
+  Object.assign(s, { period: 3, phase: 'half', timer: 1 });
+  step(s, [0, 0]);
+  return s;
+}
+
+/** Plays on to the next penalty, level all the time so that it never ends. */
+function nextKick(s: State) {
+  while (s.phase !== 'goal') step(s, [cpuInput(s, 0), cpuInput(s, 1)]);
+  s.so!.goals = [0, 0];
+  while ((s.phase as State['phase']) !== 'shootout') step(s, [0, 0]);
+}
+
+test('shoot-out order (Law 10): equal numbers, best shooters first, everybody before anybody kicks again', () => {
+  for (const off of [0, 1, 4]) {
+    const s = shootout(3, off), n = 11 - off, takers: number[][] = [[], []];
+    while (takers[0].length < 2 * n || takers[1].length < 2 * n) {
+      takers[s.pk!.team].push(s.pk!.idx);
+      nextKick(s);
+    }
+    for (const t of [0, 1]) {
+      const round = takers[t].slice(0, n), sh = (i: number) => s.teams[t][i].sh;
+      const eligible = s.teams[t].map((_, i) => i).filter((i) => !s.teams[t][i].off).sort((a, b) => sh(b) - sh(a) || a - b);
+      assert.equal(new Set(round).size, n, `${off} off, team ${t}: ${round}`);
+      assert.ok(round.includes(0), 'the keeper kicks too');
+      assert.deepEqual(takers[t].slice(n, 2 * n), round, 'the same order again');
+      assert.deepEqual(round, eligible.filter((i) => round.includes(i)), 'best shooters first');
+      for (const i of eligible) if (!round.includes(i)) assert.ok(round.every((j) => !j || sh(j) >= sh(i)), 'the weakest are left out');
+    }
+  }
+});
+
+test('shoot-out: a keeper takes his kick like any other man, by stick and button or by the computer', () => {
+  for (const human of [true, false]) {
+    let scored = 0;
+    for (let seed = 1; seed <= 12; seed++) {
+      const s = shootout(seed);
+      keepersKick(s);
+      const t = s.pk!.team, stick = UP | [LEFT, RIGHT, 0][seed % 3];
+      for (let f = 0; s.phase !== 'goal'; f++) {
+        const own = human ? stick | (f > 70 && f < 90 ? KICK : 0) : cpuInput(s, t);
+        step(s, t ? [0, own] : [own, 0]);
+        assert.ok(s.ownerTeam !== t || s.ownerIdx === 0 && !s.pk?.kicked, `seed ${seed}: he has his own kick back`);
+      }
+      scored += s.so!.goals[t];
+    }
+    assert.ok(scored > 0, `${human ? 'human' : 'computer'}: no keeper scored`);
+  }
+});
+
+test('shoot-out: a keeper taking a kick does not block the ball that comes back to him', () => {
+  const s = shootout(3);
+  keepersKick(s);
+  const t = s.pk!.team, k = s.teams[t][0];
+  while (!s.pk!.kicked) step(s, [cpuInput(s, 0), cpuInput(s, 1)]);
+  // Off the other keeper and straight back at him.
+  s.set = null;
+  Object.assign(s, { lastTouch: 1 - t, lastIdx: 0 });
+  Object.assign(s.ball, { x: k.x, y: k.y - 300, z: 0, vx: 0, vy: 200, vz: 0 });
+  step(s, [0, 0]);
+  assert.deepEqual([s.lastTouch, s.ball.vy > 0], [1 - t, true]);
+});
+
 test('the fifth red card ends the match 0:3; four do not, and a worse score stands', () => {
   const sentOff = (seed: number, gone: number, score: [number, number]) => {
     const s = newMatch(seed, setup({ penalties: true, extraTime: true })), slider = s.teams[0][9], victim = s.teams[1][5];
