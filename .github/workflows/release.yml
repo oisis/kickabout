@@ -137,8 +137,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with: { name: apk, path: apk }
-      - run: mv apk/kickabout.apk "apk/kickabout-${GITHUB_REF_NAME}.apk"
       - uses: softprops/action-gh-release@v2
         with:
-          files: apk/*.apk
+          files: apk/kickabout.apk # fixed name: the website links to releases/latest/download/kickabout.apk
           generate_release_notes: true
