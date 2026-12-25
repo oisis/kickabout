@@ -1,9 +1,14 @@
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join as joinPath } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import type { AddressInfo } from 'node:net';
 import { startServer } from '../server/server.ts';
 import { SIM_VERSION } from '../src/sim.ts';
+import { TEAMS } from '../src/data.ts';
 
 function client(url: string, join: object = {}) {
   const ws = new WebSocket(url);
@@ -19,9 +24,9 @@ test('pairs two players and relays a frame once both inputs arrive', async () =>
   const http = startServer(0);
   await once(http, 'listening');
   const url = `ws://127.0.0.1:${(http.address() as AddressInfo).port}`;
-  const a = client(url, { config: { team: { id: 'A' }, minutes: 5 } });
+  const a = client(url, { config: { team: { ...TEAMS[0], id: 'A' }, minutes: 5 } });
   assert.equal((await a.next()).t, 'wait');
-  const b = client(url, { config: { team: { id: 'B' }, minutes: 10 } });
+  const b = client(url, { config: { team: { ...TEAMS[1], id: 'B' }, minutes: 10 } });
   const [sa, sb] = [await a.next(), await b.next()];
   assert.equal(sa.t, 'start');
   assert.equal(sa.seed, sb.seed);
@@ -78,7 +83,7 @@ test('private room: host gets a code, a friend joins with it, wrong codes are re
   const http = startServer(0);
   await once(http, 'listening');
   const url = `ws://127.0.0.1:${(http.address() as AddressInfo).port}`;
-  const host = client(url, { room: 'new', config: { team: { id: 'H' } } });
+  const host = client(url, { room: 'new', config: { team: { ...TEAMS[0], id: 'H' } } });
   const { t, code } = await host.next();
   assert.equal(t, 'room');
   assert.match(code, /^[A-Z]{4}$/);
@@ -86,7 +91,7 @@ test('private room: host gets a code, a friend joins with it, wrong codes are re
   assert.equal((await stranger.next()).t, 'bye');
   const quick = client(url, { config: {} }); // quick match must not land in the private room
   assert.equal((await quick.next()).t, 'wait');
-  const friend = client(url, { room: code.toLowerCase(), config: { team: { id: 'F' } } });
+  const friend = client(url, { room: code.toLowerCase(), config: { team: { ...TEAMS[1], id: 'F' } } });
   const [h, f] = [await host.next(), await friend.next()];
   assert.equal(h.t, 'start');
   assert.deepEqual([h.side, f.side, f.config.home.id, f.config.away.id], [0, 1, 'H', 'F']);
@@ -112,4 +117,198 @@ test('server addresses: a domain means the website over TLS, an IP a LAN server'
   assert.equal(wsUrl('192.168.1.10:8787', 'http:'), 'ws://192.168.1.10:8787');
   assert.equal(wsUrl('localhost:8787', 'https:'), 'wss://localhost:8787');
   assert.equal(wsUrl('ws://10.0.2.2:8787', 'http:'), 'ws://10.0.2.2:8787');
+});
+
+/** A server to send junk to. Everything is closed after the test, also when it fails; `healthy` asks /healthz. */
+async function hostile(t: TestContext) {
+  const http = startServer(0);
+  const clients: ReturnType<typeof client>[] = [];
+  t.after(() => {
+    for (const c of clients) c.ws.close();
+    http.closeAllConnections();
+    http.close();
+  });
+  await once(http, 'listening');
+  const port = (http.address() as AddressInfo).port;
+  const join = (config: object = {}, extra: object = {}) => {
+    const c = client(`ws://127.0.0.1:${port}`, { config, ...extra });
+    clients.push(c);
+    return c;
+  };
+  /** A socket whose first message is `first`, sent as it is, instead of the usual join. */
+  const open = (first: string) => {
+    const c = join();
+    c.ws.onopen = () => c.ws.send(first);
+    return c;
+  };
+  const get = async (path: string) => (await fetch(`http://127.0.0.1:${port}${path}`)).json() as Promise<any>;
+  const healthy = async () => assert.equal((await fetch(`http://127.0.0.1:${port}/healthz`)).status, 200);
+  return { join, open, get, healthy, port };
+}
+
+// The timeout makes a message that never arrives a failure instead of a hang.
+const LIMIT = { timeout: 5000 };
+
+test('JSON that is not an object is ignored', LIMIT, async (t) => {
+  const { join, healthy } = await hostile(t);
+  const a = join();
+  assert.equal((await a.next()).t, 'wait');
+  for (const raw of ['null', '1', '"x"', '[]']) a.ws.send(raw);
+  join(); // the sender is still in the lobby
+  assert.equal((await a.next()).t, 'start');
+  await healthy();
+});
+
+// {"toString":1,"valueOf":1} throws as soon as anything converts it to a string or a number.
+const BAD = { toString: 1, valueOf: 1 };
+const team = TEAMS[0];
+for (const [field, config] of Object.entries({
+  'team.name': { team: { ...team, name: BAD } },
+  'team.kits[0].shirt': { team: { ...team, kits: [{ ...team.kits[0], shirt: BAD }, team.kits[1]] } },
+  'team.keeper': { team: { ...team, keeper: BAD } },
+  minutes: { minutes: BAD },
+})) {
+  test(`an object as the guest's ${field} is dropped and the waiting host is paired`, LIMIT, async (t) => {
+    const { join, healthy } = await hostile(t);
+    const host = join();
+    assert.equal((await host.next()).t, 'wait');
+    join(config);
+    assert.equal((await host.next()).t, 'start');
+    await healthy();
+  });
+}
+
+test('an oversized frame closes only its own socket', LIMIT, async (t) => {
+  const { join, healthy } = await hostile(t);
+  const a = join();
+  assert.equal((await a.next()).t, 'wait');
+  const closed = new Promise<CloseEvent>((r) => { a.ws.onclose = r; });
+  a.ws.send('x'.repeat(70_000));
+  assert.equal((await closed).code, 1009);
+  await healthy();
+});
+
+const pause = () => new Promise((r) => setTimeout(r, 100)); // for messages the server answers with nothing
+const deep = `{"0":1,"a":${'['.repeat(30_000)}${']'.repeat(30_000)}}`; // parses, but JSON.stringify overflows the stack on it (the "0" key forces the recursive path)
+const deepJoin = `{"t":"join","sim":${SIM_VERSION},"config":{"team":${deep}}}`;
+
+test('/live stays up when a team name is an object', LIMIT, async (t) => {
+  const { join, get } = await hostile(t);
+  const host = join();
+  assert.equal((await host.next()).t, 'wait');
+  join({ team: { ...team, name: BAD } });
+  assert.equal((await host.next()).t, 'start');
+  assert.equal((await get('/live'))[0].away.name, '?');
+});
+
+test('only known, validated settings are passed on', LIMIT, async (t) => {
+  const { join, get } = await hostile(t);
+  const host = join({ pad: 'x'.repeat(1000), pitch: 'grass', extraTime: 1, team: { kits: [{ shirt: 'x'.repeat(1000) }] } });
+  assert.equal((await host.next()).t, 'wait');
+  join();
+  const { config } = await host.next();
+  assert.deepEqual([config.pad, config.pitch, config.extraTime, config.home], [undefined, undefined, false, null]);
+  assert.equal((await get('/live'))[0].home.shirt, '#dc2626');
+});
+
+test('a deeply nested team from the guest does not strand the host', LIMIT, async (t) => {
+  const { join, open, healthy } = await hostile(t);
+  const host = join();
+  assert.equal((await host.next()).t, 'wait');
+  open(deepJoin);
+  assert.equal((await host.next()).t, 'start');
+  await healthy();
+});
+
+test('a deeply nested team from the host does not cost the guest his match', LIMIT, async (t) => {
+  const { join, open, healthy } = await hostile(t);
+  const host = open(deepJoin);
+  assert.equal((await host.next()).t, 'wait');
+  assert.equal((await join().next()).t, 'start');
+  await healthy();
+});
+
+test('a socket that makes the server throw is cut off at once, and its opponent is told', LIMIT, async (t) => {
+  const { join } = await hostile(t);
+  const host = join({ voice: true }, { room: 'new' });
+  const { code } = await host.next();
+  const friend = join({ voice: true }, { room: code });
+  assert.equal((await host.next()).t, 'start');
+  assert.equal((await friend.next()).t, 'start');
+  const logged = t.mock.method(console, 'log');
+  for (let i = 0; i < 20; i++) friend.ws.send(`{"t":"rtc","d":${deep}}`);
+  assert.deepEqual(await host.next(), { t: 'bye', why: 'opponent-left' });
+  await pause();
+  assert.equal(logged.mock.calls.filter((c) => c.arguments[1] === 'błąd wiadomości:').length, 1);
+});
+
+test('a socket has one role: a spectator watches one match, once, and frees the seat when he leaves', LIMIT, async (t) => {
+  const { join, open, get } = await hostile(t);
+  const players = [];
+  for (let i = 0; i < 2; i++) {
+    const a = join();
+    assert.equal((await a.next()).t, 'wait');
+    players.push(a, join());
+    assert.equal((await a.next()).t, 'start');
+  }
+  const [first, second] = (await get('/live')).map((m: any) => JSON.stringify({ t: 'watch', id: m.id }));
+  const fan = open(first);
+  assert.equal((await fan.next()).t, 'watch');
+  for (const msg of [first, first, second, JSON.stringify({ t: 'join', sim: SIM_VERSION })]) fan.ws.send(msg);
+  const waiting = join();
+  assert.equal((await waiting.next()).t, 'wait');
+  waiting.ws.send(first);
+  await pause();
+  const { watching, waiting: queued } = await get('/online');
+  assert.deepEqual([watching, queued], [1, 1]);
+  fan.ws.close();
+  await pause();
+  assert.deepEqual((await get('/live')).map((m: any) => m.spectators), [0, 0]);
+  assert.equal((await get('/online')).watching, 0);
+});
+
+test('state hashes count only for frames already played', LIMIT, async (t) => {
+  const { join } = await hostile(t);
+  const a = join();
+  assert.equal((await a.next()).t, 'wait');
+  const b = join();
+  assert.equal((await a.next()).t, 'start');
+  const hashes = (k: number) => { a.send({ t: 'hash', k, h: 1 }); b.send({ t: 'hash', k, h: 2 }); };
+  const frame = async (k: number) => {
+    for (const p of [a, b]) p.send({ t: 'in', k, b: 0 });
+    assert.equal((await a.next()).t, 'f');
+  };
+  hashes(0); // not played yet
+  await pause();
+  await frame(0);
+  await frame(1);
+  hashes(1); // no client checks this frame
+  await pause();
+  await frame(2);
+  hashes(0);
+  assert.deepEqual(await a.next(), { t: 'bye', why: 'desync' });
+});
+
+test('a failing hourly sweep is logged, not fatal', LIMIT, async (t) => {
+  const dir = mkdtempSync(joinPath(tmpdir(), 'kickabout-'));
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const logged = t.mock.method(console, 'log');
+  const http = startServer(0, { db: joinPath(dir, 'test.db') });
+  t.after(() => { http.close(); rmSync(dir, { recursive: true }); });
+  await once(http, 'listening');
+  const db = new DatabaseSync(joinPath(dir, 'test.db'));
+  db.exec('PRAGMA foreign_keys = OFF; DROP TABLE clubs');
+  db.close();
+  t.mock.timers.tick(3600_000);
+  assert.ok(logged.mock.calls.some((c) => c.arguments[1] === 'błąd porządków w klubach:'));
+});
+
+test('a refused socket is not listened to while it closes', LIMIT, async (t) => {
+  const { open, port } = await hostile(t);
+  const watch = JSON.stringify({ t: 'watch', id: 'none' });
+  const fan = open(watch);
+  fan.ws.addEventListener('open', () => { for (let i = 0; i < 5; i++) fan.ws.send(watch); });
+  assert.equal((await fan.next()).why, 'no-match');
+  await pause();
+  assert.match(await (await fetch(`http://127.0.0.1:${port}/metrics`)).text(), /watch_requests_total\{result="refused"\} 1\n/);
 });

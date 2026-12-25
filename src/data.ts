@@ -211,13 +211,14 @@ export function sanitizeTeam(x: unknown): TeamDef | null {
   const d = x as TeamDef;
   if (!d || typeof d !== 'object' || !Array.isArray(d.players) || d.players.length < 11 || d.players.length > 30) return null;
   const n = (v: unknown, max: number) => (Number.isInteger(v) && (v as number) >= 0 && (v as number) <= max ? (v as number) : 0);
-  const str = (v: unknown, len: number) => String(v ?? '').slice(0, len);
-  const kit = (k: Kit | undefined): Kit => ({ shirt: COLOR.test(k?.shirt ?? '') ? k!.shirt : '#dc2626', shorts: COLOR.test(k?.shorts ?? '') ? k!.shorts : '#f8fafc' });
+  const str = (v: unknown, len: number) => (typeof v === 'string' || typeof v === 'number' ? String(v).slice(0, len) : ''); // String() throws on some objects
+  const color = (v: unknown, fallback: string) => (typeof v === 'string' && COLOR.test(v) ? v : fallback);
+  const kit = (k: Kit | undefined): Kit => ({ shirt: color(k?.shirt, '#dc2626'), shorts: color(k?.shorts, '#f8fafc') });
   const players = d.players.map((p) => ({ name: str(p?.name, 28) || '?', pos: n(p?.pos, 3), pa: n(p?.pa, 9), sh: n(p?.sh, 9), he: n(p?.he, 9), ta: n(p?.ta, 9), co: n(p?.co, 9), sp: n(p?.sp, 9), gk: n(p?.gk, 9), age: n(p?.age, 60) }));
   if (!players.some((p) => p.pos === 0)) return null;
   return {
     id: str(d.id, 20), name: str(d.name, 32) || '?', short: str(d.short, 3) || '???', national: !!d.national, country: str(d.country, 8), division: n(d.division, 2), level: n(d.level, 9),
-    kits: [kit(d.kits?.[0]), kit(d.kits?.[1])], keeper: COLOR.test(d.keeper ?? '') ? d.keeper : '#22c55e', formation: n(d.formation, FORMATIONS.length - 1), players,
+    kits: [kit(d.kits?.[0]), kit(d.kits?.[1])], keeper: color(d.keeper, '#22c55e'), formation: n(d.formation, FORMATIONS.length - 1), players,
     sponsors: Array.isArray(d.sponsors) ? d.sponsors.slice(0, 3).map((x) => str(x, 24)) : [],
   };
 }

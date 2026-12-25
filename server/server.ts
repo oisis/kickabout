@@ -8,7 +8,7 @@ import { createServer, type Server } from 'node:http';
 import { networkInterfaces } from 'node:os';
 import { randomInt } from 'node:crypto';
 import { WebSocketServer, WebSocket } from 'ws';
-import type { IncomingMessage } from 'node:http';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import { accounts, envProviders, type AccountOptions, type Route } from './accounts.ts';
 import { admin, type Online } from './admin.ts';
 import { metrics, Counters } from './metrics.ts';
@@ -16,8 +16,8 @@ import { iceServers, voiceFromEnv, MAX_SIGNAL, MAX_SIGNALS, type VoiceOptions } 
 import { clubs } from './clubs.ts';
 import { live, type LiveMatch } from './live.ts';
 import { matchMinutes } from '../src/store.ts';
-import { onlineMatch } from '../src/data.ts';
-import { newMatch, step, SIM_VERSION, type State } from '../src/sim.ts';
+import { onlineMatch, sanitizeTeam } from '../src/data.ts';
+import { newMatch, step, HASH_EVERY, SIM_VERSION, type State } from '../src/sim.ts';
 import pkg from '../package.json' with { type: 'json' };
 
 export const VERSION: string = pkg.version;
@@ -41,6 +41,12 @@ const log = (...a: unknown[]) => console.log(new Date().toISOString(), ...a);
 const send = (ws: WebSocket, msg: object) => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg)); };
 const isTick = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
 
+/** The join settings the server keeps and passes on: known fields only, validated once, here. */
+const joinConfig = (c: Record<string, unknown>) => ({
+  team: sanitizeTeam(c.team), minutes: matchMinutes(c.minutes), pitch: Number.isInteger(c.pitch) ? (c.pitch as number) : undefined,
+  extraTime: c.extraTime === true, penalties: c.penalties === true, voice: c.voice === true, spectate: c.spectate === true, hidden: c.hidden === true,
+});
+
 export function startServer(port: number, opts: AccountOptions & { voice?: VoiceOptions; metricsToken?: string } = {}): Server {
   let club!: ReturnType<typeof clubs>, adm!: Route;
   const api = accounts(opts, [(c) => club.route(c), (c) => adm(c)]);
@@ -55,9 +61,11 @@ export function startServer(port: number, opts: AccountOptions & { voice?: Voice
   counters.define('watch_requests', 'Fan zone requests to watch a match, by outcome.');
   const scrape = metrics(api.db, () => onlineNow(), counters, VERSION);
   club.sweep();
-  const sweeper = setInterval(() => club.sweep(), 3600_000);
+  const sweeper = setInterval(() => {
+    try { club.sweep(); } catch (e) { log('błąd porządków w klubach:', (e as Error).message); } // e.g. a full disk; next hour again
+  }, 3600_000);
   sweeper.unref();
-  const http = createServer(async (req, res) => {
+  const respond = async (req: IncomingMessage, res: ServerResponse) => {
     if (req.url === '/healthz') { res.writeHead(200).end('ok'); return; }
     if (req.url === '/live' || req.url === '/api/live') { res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store', 'access-control-allow-origin': '*' }).end(JSON.stringify(fans.list())); return; }
     // Not under /api: the website's proxy does not expose it; a token guards an API subdomain.
@@ -69,7 +77,12 @@ export function startServer(port: number, opts: AccountOptions & { voice?: Voice
     if (req.url === '/online' || req.url === '/api/online') { res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store', 'access-control-allow-origin': '*' }).end(JSON.stringify(onlineNow())); return; }
     if (req.url === '/version' || req.url === '/api/version') { res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }).end(JSON.stringify({ version: VERSION })); return; }
     if (!(await api.handle(req, res))) res.writeHead(404, { 'content-type': 'text/plain' }).end('Kickabout API');
-  });
+  };
+  const http = createServer((req, res) => respond(req, res).catch((e) => {
+    log('błąd żądania:', (e as Error).stack);
+    if (!res.headersSent) res.writeHead(500);
+    res.end();
+  }));
   const fans = live();
   http.on('close', () => { clearInterval(sweeper); fans.close(); });
 
@@ -81,7 +94,7 @@ export function startServer(port: number, opts: AccountOptions & { voice?: Voice
   };
   // Lobby: one quick-match slot and private rooms keyed by a short code. A host's
   // match settings and each player's own team travel in the join message.
-  type Lobby = { ws: WebSocket; config: Record<string, unknown>; user: number | null };
+  type Lobby = { ws: WebSocket; config: ReturnType<typeof joinConfig>; user: number | null };
   const reqOf = new Map<WebSocket, IncomingMessage>();
   let waiting: Lobby | null = null;
   const rooms = new Map<string, Lobby>();
@@ -104,7 +117,7 @@ export function startServer(port: number, opts: AccountOptions & { voice?: Voice
     const seed = randomInt(1, 2 ** 32 - 1);
     // The host's settings win, except the match length: each player proposes one and a disagreement
     // is settled by a draw between the two. Clients validate what they receive.
-    const [hm, gm] = [host.config.minutes, guest.config.minutes].map(matchMinutes);
+    const [hm, gm] = [host.config.minutes, guest.config.minutes];
     const minutes = hm === gm ? hm : [hm, gm][randomInt(2)];
     const config = { ...host.config, minutes, minutesDrawn: hm !== gm, home: host.config.team, away: guest.config.team };
     const { home, away, setup } = onlineMatch(config);
@@ -147,7 +160,8 @@ export function startServer(port: number, opts: AccountOptions & { voice?: Voice
       // WebRTC signalling for the voice chat, passed to the other player untouched.
       if (++m.signals > MAX_SIGNALS || JSON.stringify(msg.d).length > MAX_SIGNAL) return;
       send(m.players[1 - side], { t: 'rtc', d: msg.d });
-    } else if (msg.t === 'hash' && isTick(msg.k) && Number.isInteger(msg.h)) {
+    } else if (msg.t === 'hash' && isTick(msg.k) && msg.k < m.next && msg.k % HASH_EVERY === 0 && Number.isInteger(msg.h)) {
+      // Only frames a client can have played and does check, so the map stays small.
       const other = m.hashes.get(msg.k);
       if (other === undefined) m.hashes.set(msg.k, msg.h as number);
       else if (other !== msg.h) { log('rozjazd stanów w klatce', msg.k); end(m, 'desync'); }
@@ -166,10 +180,11 @@ export function startServer(port: number, opts: AccountOptions & { voice?: Voice
   }
 
   function enterLobby(ws: WebSocket, msg: { room?: unknown; config?: unknown; token?: unknown }) {
-    const config = msg.config && typeof msg.config === 'object' ? (msg.config as Record<string, unknown>) : {};
+    const sent = (msg.config ?? {}) as Record<string, unknown>;
     // A signed-in player may bring their online club (the server's copy, not what the client sent).
-    const user = config.club === true ? api.userOf(reqOf.get(ws)!, typeof msg.token === 'string' ? msg.token : undefined)?.id ?? null : null;
+    const user = sent.club === true ? api.userOf(reqOf.get(ws)!, typeof msg.token === 'string' ? msg.token : undefined)?.id ?? null : null;
     const team = user === null ? null : club.onlineTeam(user);
+    const config = joinConfig(sent);
     const me: Lobby = { ws, config: team ? { ...config, team } : config, user: team ? user : null };
     if (msg.room === 'new') {
       let code = '';
@@ -204,14 +219,24 @@ export function startServer(port: number, opts: AccountOptions & { voice?: Voice
     counters.inc('connections');
     ws.on('pong', () => alive.add(ws));
     reqOf.set(ws, req); // cookies of the upgrade request identify players of the browser game
+    // Without a listener a bad or oversized frame is an uncaught 'error'; ws closes the socket itself.
+    ws.on('error', (e) => log('błąd gniazda:', e.message));
     ws.on('message', (data) => {
-      let msg: Record<string, unknown>;
-      try { msg = JSON.parse(String(data)); } catch { return; }
-      const m = matches.get(ws);
-      if (m) onMessage(ws, m, msg);
-      else if (msg.t === 'join' && msg.sim !== SIM_VERSION) { send(ws, { t: 'bye', why: 'update' }); ws.close(); } // an older or newer game would not stay in sync
-      else if (msg.t === 'join' && !lobbyOf.has(ws) && waiting?.ws !== ws) enterLobby(ws, msg);
-      else if (msg.t === 'watch') counters.inc('watch_requests', { result: fans.watch(ws, msg.id) ? 'ok' : 'refused' });
+      if (ws.readyState !== WebSocket.OPEN) return; // already refused or dropped: ignore what was still buffered
+      try {
+        let msg: Record<string, unknown>;
+        try { msg = JSON.parse(String(data)); } catch { return; }
+        if (!msg || typeof msg !== 'object' || Array.isArray(msg)) return;
+        const m = matches.get(ws);
+        if (m) onMessage(ws, m, msg);
+        else if (fans.isWatching(ws) || lobbyOf.has(ws) || waiting?.ws === ws) return; // one role per socket
+        else if (msg.t === 'join' && msg.sim !== SIM_VERSION) { send(ws, { t: 'bye', why: 'update' }); ws.close(); } // an older or newer game would not stay in sync
+        else if (msg.t === 'join') enterLobby(ws, msg);
+        else if (msg.t === 'watch') counters.inc('watch_requests', { result: fans.watch(ws, msg.id) ? 'ok' : 'refused' });
+      } catch (e) {
+        log('błąd wiadomości:', (e as Error).stack);
+        ws.terminate(); // no closing handshake to wait for: 'close' ends its match at once
+      }
     });
     ws.on('close', () => {
       reqOf.delete(ws);

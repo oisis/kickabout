@@ -69,6 +69,7 @@ export function live() {
       watching.set(ws, m!);
       return true;
     },
+    isWatching: (ws: WebSocket) => watching.has(ws),
     unwatch(ws: WebSocket) { watching.get(ws)?.spectators.delete(ws); watching.delete(ws); },
     /** The fan zone's list: teams, score, minute and how many watch. */
     list() {

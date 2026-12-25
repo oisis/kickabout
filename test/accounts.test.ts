@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { createServer, type Server } from 'node:http';
+import { createServer, get, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { startServer } from '../server/server.ts';
 import type { Provider } from '../server/accounts.ts';
@@ -95,4 +95,39 @@ test('dev login only when enabled', async () => {
   await b('/api/logout', { method: 'POST' });
   assert.equal((await b('/api/me')).status, 401);
   for (const s of [off, on]) { s.closeAllConnections(); s.close(); }
+});
+
+/** GET with the path and headers sent as they are (fetch would normalise or refuse them). */
+const raw = (port: number, path: string, headers: Record<string, string> = {}) =>
+  new Promise<number>((resolve, reject) => { get({ port, path, headers }, (r) => { r.resume(); resolve(r.statusCode!); }).on('error', reject); });
+
+test('a broken cookie counts as absent', { timeout: 5000 }, async (t) => {
+  const http = startServer(0, { devLogin: true });
+  t.after(() => { http.closeAllConnections(); http.close(); });
+  await once(http, 'listening');
+  const port = (http.address() as AddressInfo).port, base = `http://127.0.0.1:${port}`;
+  const login = await fetch(`${base}/api/auth/dev`, { method: 'POST', body: '{"name":"Ola"}' });
+  const sid = login.headers.getSetCookie()[0].split(';')[0];
+  assert.equal(await raw(port, '/api/me', { cookie: 'sid=%' }), 401);
+  assert.equal(await raw(port, '/api/me', { cookie: `junk=%; ${sid}` }), 200);
+  assert.equal(await raw(port, '/healthz'), 200);
+});
+
+test('a URL that cannot be parsed is a bad request', { timeout: 5000 }, async (t) => {
+  const http = startServer(0);
+  t.after(() => { http.closeAllConnections(); http.close(); });
+  await once(http, 'listening');
+  const port = (http.address() as AddressInfo).port;
+  assert.equal(await raw(port, '//'), 400);
+  assert.equal(await raw(port, '/healthz'), 200);
+});
+
+test('the error log never quotes a request body', { timeout: 5000 }, async (t) => {
+  const http = startServer(0);
+  t.after(() => { http.closeAllConnections(); http.close(); });
+  await once(http, 'listening');
+  const logged = t.mock.method(console, 'error', () => {});
+  const r = await fetch(`http://127.0.0.1:${(http.address() as AddressInfo).port}/api/app-token`, { method: 'POST', body: 'x\nFAKE SECRET' });
+  assert.equal(r.status, 400);
+  assert.deepEqual(logged.mock.calls[0].arguments.slice(1), ['api', '/app-token', 'invalid JSON']);
 });

@@ -18,7 +18,7 @@ export interface Options {
 /** Real minutes for a whole match (90 game minutes). */
 export const MATCH_MINUTES = [5, 10, 15, 20];
 /** A valid match length; older saves used 3/5/7/10 and round up. */
-export const matchMinutes = (m: unknown): number => MATCH_MINUTES.find((x) => x >= (Number(m) || 0)) ?? MATCH_MINUTES[MATCH_MINUTES.length - 1];
+export const matchMinutes = (m: unknown): number => MATCH_MINUTES.find((x) => x >= (typeof m === 'number' || typeof m === 'string' ? Number(m) || 0 : 0)) ?? MATCH_MINUTES[MATCH_MINUTES.length - 1];
 export const minuteOptions = (): [number, string][] => MATCH_MINUTES.map((m) => [m, `${m} min`]);
 
 export const DEFAULT_OPTIONS: Options = { minutes: 5, extraTime: false, penalties: false, pitch: 4, autoReplay: true, autoSaveHighlights: true, zoom: 1, sound: true, music: true };

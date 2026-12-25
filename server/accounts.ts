@@ -80,7 +80,9 @@ function openDb(path: string) {
 }
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
-const cookies = (req: IncomingMessage) => Object.fromEntries((req.headers.cookie ?? '').split(';').map((c) => c.trim().split('=')).filter((p) => p.length === 2).map(([k, v]) => [k, decodeURIComponent(v)]));
+const cookies = (req: IncomingMessage) => Object.fromEntries((req.headers.cookie ?? '').split(';').map((c) => c.trim().split('=')).filter((p) => p.length === 2).flatMap(([k, v]) => {
+  try { return [[k, decodeURIComponent(v)]]; } catch { return []; } // a broken value counts as no cookie
+}));
 const EMAIL_LIKE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
@@ -176,7 +178,8 @@ export function accounts(opts: AccountOptions = {}, routes: Route[] = []) {
   const account = (query = '') => `${site}/account.html${query}`;
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<boolean> {
-    const url = new URL(req.url ?? '/', 'http://x');
+    const url = URL.parse(req.url ?? '/', 'http://x');
+    if (!url) { res.writeHead(400).end(); return true; }
     const path = url.pathname.startsWith('/api/') ? url.pathname.slice(4) : url.pathname;
     if (path === '/') return false;
     const method = req.method ?? 'GET';
@@ -288,7 +291,8 @@ export function accounts(opts: AccountOptions = {}, routes: Route[] = []) {
         else send(404, { error: 'not-found' });
       }
     } catch (e) {
-      console.error(new Date().toISOString(), 'api', path, (e as Error).message);
+      // A JSON SyntaxError quotes the text it could not parse: keep request bodies and line breaks out of the log.
+      console.error(new Date().toISOString(), 'api', path, e instanceof SyntaxError ? 'invalid JSON' : (e as Error).message.replace(/\s+/g, ' '));
       if (path.includes('/callback')) redirect(res, account('?error=provider'), [cookie('oauth', '', 0)]);
       else if (!res.headersSent) send(400, { error: 'bad-request' });
     }
