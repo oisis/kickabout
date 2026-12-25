@@ -731,6 +731,27 @@ test('a keeper does not throw to a mate beside him who is running back towards t
   assert.ok(s.ball.vy < 0, `towards his own net: ${s.ball.vy}`);
 });
 
+test('the automatic pass waits for a kick being charged, but not for ever', () => {
+  const s = whistled(4), t = s.kickoffTeam;
+  run(s, t, 0, 285);
+  run(s, t, KICK, 40);
+  atCentre(s, 'still charging');
+  run(s, t, 0, 1);
+  assert.equal(s.ownerTeam, -1, 'his own kick');
+  const h = whistled(4);
+  run(h, t, 0, 200);
+  run(h, t, KICK, 170);
+  assert.ok(h.set === null || h.set!.taken, 'a button held for ever does not stop the match');
+});
+
+test('a free kick on the centre spot can be kicked without touching the stick', () => {
+  const s = placed('free', W / 2, H / 2, () => [2 * M, H / 2]);
+  while (s.phase !== 'play') step(s, [0, 0]);
+  run(s, 1, KICK, 3);
+  run(s, 1, 0, 1);
+  assert.ok(s.ball.vx || s.ball.vy, 'the ball moves');
+});
+
 test('shoot-out: the kick goes forward, the keeper is on his line and the others stay in the middle', () => {
   for (let seed = 1; seed <= 100; seed++) {
     const s = newMatch(seed, setup({ penalties: true }));

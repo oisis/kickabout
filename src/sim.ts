@@ -436,7 +436,8 @@ export function restartAim(s: State, t: number, p: Player, x: number, y: number)
 /** Nobody kicked in time: the taker passes by himself (a keeper releases on his own, a penalty is shot). */
 function awaitKick(s: State) {
   const r = s.set!;
-  if (s.ownerTeam >= 0 && ++r.wait > RESTART_WAIT && r.idx && r.type !== 'penalty') {
+  const limit = RESTART_WAIT + Math.min(s.hold[r.team], TICK_HZ); // up to 1 s more to finish a kick being charged
+  if (s.ownerTeam >= 0 && ++r.wait > limit && r.idx && r.type !== 'penalty') {
     const p = s.teams[r.team][r.idx], [dx, dy] = restartAim(s, r.team, p, p.x, p.y), d = isqrt(dx * dx + dy * dy) || 1;
     p.fx = div(dx * 1000, d); p.fy = div(dy * 1000, d);
     kick(s, r.team, p, 0);
@@ -518,7 +519,7 @@ function deadBall(s: State) {
       const r = s.restart!;
       const p = s.teams[r.team][r.idx];
       const gx = W / 2, gy = r.type === 'penalty' ? ownGoalY(s, 1 - r.team) : H / 2;
-      const dx = gx - r.x, dy = gy - r.y, d = isqrt(dx * dx + dy * dy) || 1;
+      const dx = gx - r.x, dy = gy - r.y || (dx ? 0 : atk(s, r.team) * M), d = isqrt(dx * dx + dy * dy); // on the centre spot: forward
       Object.assign(p, { down: 0, fx: div(dx * 1000, d), fy: div(dy * 1000, d) }); // a fouled player takes it on his feet
       if (r.type === 'penalty') {
         s.pk = { team: r.team, idx: r.idx, kicked: 0, t: 0, dive: 0, wait: 0 };
