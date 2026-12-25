@@ -139,10 +139,20 @@ function liveSquad(app: App, run: MatchRun, t: number) {
   const s = run.s, names = run.info.players[t];
   let off = -1, on = -1; // pitch slot coming off, squad index coming on
   const surname = (n: number) => names[n].split(' ').at(-1)!;
-  const kit = (pos: number) => (pos === 0 ? run.info.keepers[t] : run.info.kits[t].shirt);
+  const kit = (keeper: boolean) => (keeper ? run.info.keepers[t] : run.info.kits[t].shirt);
+  // What this screen shows of the match: online a command takes effect only some frames later.
+  const shown = () => JSON.stringify([s.pending?.[t] ?? [], s.bench[t], s.tactic[t], s.subWindows[t], s.teams[t].map((p) => p.off)]);
   const draw = () => {
     const shape = s.tactics[t][s.tactic[t]], deepest = Math.max(...shape.map((x) => x[1]));
     const pend = s.pending?.[t] ?? [];
+    // Across the pitch as in the tactic; our goal at the bottom, the most advanced man at the top.
+    const spots: [number, number][] = [];
+    for (const [px, py] of shape) {
+      let x = Math.max(0, Math.min(1, (px - 100) / 800)), y = 1 - py / deepest;
+      // Men a custom tactic puts on one spot stand apart here, so that each can be tapped.
+      for (let k = 0; k < 45 && spots.some(([a, b]) => Math.abs(a - x) < 0.12 && Math.abs(b - y) < 0.12); k++) { y -= 0.12; if (y < 0) { y = 1; x = (x + 0.2) % 1; } }
+      spots.push([x, y]);
+    }
     // Waiting changes count as made, in one stoppage.
     const extra = s.extraTime && s.period >= 2 ? 1 : 0;
     const dots = (label: string, left: number, all: number) => h('span', { role: 'img', ariaLabel: `${label}: ${left}/${all}` },
@@ -153,17 +163,16 @@ function liveSquad(app: App, run: MatchRun, t: number) {
         disabled: !!p.off, ariaPressed: String(off === i),
         ariaLabel: `${p.n + 1} ${names[p.n]}${p.off ? ` (${tr('cz. k.')})` : p.yel ? `, ${tr('Żółta kartka')}` : ''}${waits ? ` ⇄ ${names[waits[1]]}` : ''}`,
         onclick: () => { off = i; draw(); },
-      }, shirt(kit(p.pos), p.n + 1), h('span', {}, surname(p.n)), !p.off && p.yel > 0 && h('i'), waits && h('b', {}, '⇄'));
+      }, shirt(kit(i === 0), p.n + 1), h('span', {}, surname(p.n)), !p.off && p.yel > 0 && h('i'), waits && h('b', {}, '⇄'));
       el.dataset.key = `off${i}`;
-      // Across the pitch as in the tactic; our goal at the bottom, the most advanced man at the top.
-      el.style.setProperty('--x', String(Math.max(0, Math.min(1, (shape[i][0] - 100) / 800))));
-      el.style.setProperty('--y', String(1 - shape[i][1] / deepest));
+      el.style.setProperty('--x', String(spots[i][0]));
+      el.style.setProperty('--y', String(spots[i][1]));
       return el;
     };
     const sub = (n: number) => {
       const p = s.squads[t][n], waits = pend.find(([, b]) => b === n);
       const el = h('button', { ariaPressed: String(on === n), onclick: () => { on = n; draw(); } },
-        shirt(kit(p.pos), n + 1), h('span', {}, names[n], waits && ` ⇄ ${surname(s.teams[t][waits[0]].n)}`), tr(POS[p.pos]), h('b', {}, p.pos === 0 ? p.gk : rating(p)));
+        shirt(kit(p.pos === 0), n + 1), h('span', {}, names[n], waits && ` ⇄ ${surname(s.teams[t][waits[0]].n)}`), tr(POS[p.pos]), h('b', {}, p.pos === 0 ? p.gk : rating(p)));
       el.dataset.key = `on${n}`;
       return h('li', {}, el);
     };
@@ -177,16 +186,16 @@ function liveSquad(app: App, run: MatchRun, t: number) {
       }
       run.command(t, cmd(CMD_SUB, off, on));
       off = on = -1;
-      setTimeout(draw, 50);
+      draw();
     };
-    const tactic = select('', s.tactic[t], tacticNames().slice(0, s.tactics[t].length).map((n, i): [number, string] => [i, n]), (v) => { run.command(t, cmd(CMD_TACTIC, v)); setTimeout(draw, 50); }).querySelector('select')!;
+    const tactic = select('', s.tactic[t], tacticNames().slice(0, s.tactics[t].length).map((n, i): [number, string] => [i, n]), (v) => { run.command(t, cmd(CMD_TACTIC, v)); }).querySelector('select')!;
     tactic.ariaLabel = tr('Taktyka');
     // Redrawing must not lose the keyboard focus or the place in the bench list.
     const focused = (document.activeElement as HTMLElement | null)?.dataset.key, scrolled = document.querySelector('.bench')?.scrollTop ?? 0;
     const bench = h('ul', { className: 'bench' }, ...s.bench[t].map(sub));
     const apply = btn(takeBack ? tr('Cofnij zmianę') : tr('Zrób zmianę'), change, 'primary');
     apply.disabled = off < 0 || on < 0 || !!s.teams[t][off].off;
-    show(h('div', { className: 'squad' },
+    const view = h('div', { className: 'squad' },
       h('header', {}, h('h1', {}, tr('Zmiany')), tactic,
         h('div', { className: 'dots' },
           dots(tr('Zmiany'), s.subsLeft[t] - pend.length, 5 + extra),
@@ -195,7 +204,12 @@ function liveSquad(app: App, run: MatchRun, t: number) {
       h('p', { className: 'prompt', ariaLive: 'polite' }, off < 0 ? tr('Dotknij zawodnika na boisku') : tr('Schodzi {0}, wchodzi:', names[s.teams[t][off].n])),
       bench,
       row(back(() => pauseMenu(app, run)), apply),
-    ));
+    );
+    show(view);
+    const now = shown(), watch = setInterval(() => {
+      if (!view.isConnected) clearInterval(watch); // left, or drawn anew
+      else if (shown() !== now) draw();
+    }, 50);
     bench.scrollTop = scrolled;
     if (focused) document.querySelector<HTMLElement>(`[data-key="${focused}"]`)?.focus();
   };

@@ -21,7 +21,7 @@ export interface TeamDef {
   keeper: string;
   formation: number; // index into FORMATIONS
   players: PlayerDef[]; // 16: 2 GK, 5 DEF, 5 MID, 4 ATT
-  sponsors?: string[]; // online clubs: top sponsors' names, shown before kick-off and on the boards
+  sponsors?: string[]; // online clubs: top sponsors' names, shown on the boards
 }
 
 export const POS = ['BR', 'OB', 'PO', 'NA']; // bramkarz, obrońca, pomocnik, napastnik (translated on display)
