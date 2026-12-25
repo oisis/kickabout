@@ -130,7 +130,7 @@ export class App {
   draw() {
     if (this.viewer) {
       const v = this.viewer;
-      return render(ctx, v.s, v.h.info, controls, { humans: [0, 0], me: 0, overlay: '', replay: v.h.title });
+      return render(ctx, v.s, v.h.info, controls, { humans: [0, 0], overlay: '', replay: v.h.title });
     }
     const run = this.run;
     if (!run) { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = '#0a2414'; ctx.fillRect(0, 0, canvas.width, canvas.height); return; }
@@ -142,7 +142,7 @@ export class App {
     render(ctx, r ? r.s : run.s, run.info, controls, {
       humans: watch ? [0, 0] : net ? [net.side === 0 ? 1 : 0, net.side === 1 ? 1 : 0] : run.spec.humans,
       live: watch ? `${t('NA ŻYWO')}${run.s.paused ? ` • ${t('przerwa w grze')}` : ''}` : undefined,
-      me: run.me, overlay, replay: r ? r.title : '',
+      overlay, replay: r ? r.title : '',
       voice: this.voice && !r ? { muted: this.voice.muted, state: this.voice.state } : undefined,
     });
   }

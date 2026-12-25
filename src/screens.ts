@@ -4,8 +4,9 @@ import { TEAMS, POS, LEAGUE_COUNTRIES, leagueLabel, type TeamDef, team, rating, 
 import { type MatchRun, type Side, makeSpec, choosePitch } from './match.ts';
 import { type Options, options, saveOptions, minuteOptions, MATCH_MINUTES, highlights, deleteHighlight, addHighlights, playable, download, upload, customTeams, customTactics, type Highlight } from './store.ts';
 import { statRows } from './render.ts';
+import { logo, goalScene, icon, actionIcon, shirt } from './art.ts';
 import { Net, savedServer, serverUrl, siteUrl, liveServer } from './net.ts';
-import { h, show, title, btn, row, back, select, toggle, input, table, toast } from './ui.ts';
+import { h, show, title, btn, row, back, select, toggle, input, table, toast, type Child } from './ui.ts';
 import type { App } from './main.ts';
 import { compMenu } from './compScreens.ts';
 import { clubMenu } from './clubScreens.ts';
@@ -16,31 +17,28 @@ import { t as tr, lang, setLang, LANGS } from './i18n.ts';
 import pkg from '../package.json' with { type: 'json' };
 
 export function mainMenu(app: App) {
-  show(
-    logo(),
-    h('nav', {},
-      btn(tr('Mecz towarzyski'), () => friendly(app), 'big'),
-      btn(tr('Rozgrywki'), () => compMenu(app), 'big'),
-      btn(tr('Kariera'), () => careerMenu(app), 'big'),
-      btn(tr('Edytory drużyn i taktyk'), () => editorMenu(app)),
-      btn(tr('Gra online'), () => online(app), 'big'),
-      btn(tr('Mój klub (online)'), () => clubMenu(app), 'big'),
-      btn(tr('Najlepsze momenty'), () => highlightsScreen(app)),
-      btn(tr('Opcje'), () => optionsScreen(app)),
-      // The app opens it in the system browser (Capacitor hands off external URLs).
-      siteUrl() && btn(tr('Strona www i konto'), () => { location.href = siteUrl(); }, 'ghost'),
+  const tile = (cls: string, mark: Parameters<typeof icon>[0], name: string, sub: string, open: () => void) =>
+    btn([h('b', {}, icon(mark), name), h('span', {}, sub)], open, `tile ${cls}`);
+  const small = (mark: Parameters<typeof icon>[0], name: string, open: () => void) => btn([icon(mark), name], open);
+  show(h('div', { className: 'menu' },
+    h('div', { className: 'hero' }, logo(), goalScene(), h('small', {}, `Kickabout ${pkg.version}`)),
+    h('div', { className: 'actions' },
+      btn([h('span', {}, h('b', {}, tr('Zagraj mecz')), h('small', {}, tr('Z komputerem albo we dwoje'))), icon('play')], () => friendly(app), 'primary play'),
+      h('div', { className: 'tiles' },
+        tile('', 'career', tr('Kariera'), tr('20 sezonów'), () => careerMenu(app)),
+        tile('', 'cup', tr('Rozgrywki'), tr('Liga, puchar, turniej'), () => compMenu(app)),
+        tile('blue', 'online', tr('Gra online'), tr('Szybki mecz, pokój'), () => online(app)),
+        tile('blue', 'shirt', tr('Mój klub'), tr('Skład i transfery'), () => clubMenu(app)),
+      ),
+      h('div', { className: 'dock' },
+        small('edit', tr('Edytory'), () => editorMenu(app)),
+        small('play', tr('Powtórki'), () => highlightsScreen(app)),
+        small('options', tr('Opcje'), () => optionsScreen(app)),
+        // The app opens it in the system browser (Capacitor hands off external URLs).
+        siteUrl() && Object.assign(small('account', tr('Konto'), () => { location.href = siteUrl(); }), { title: tr('Strona www i konto') }),
+      ),
     ),
-    h('p', { className: 'hint' }, `Kickabout ${pkg.version}`),
-    h('p', { className: 'hint' }, tr('Dotyk: lewa strona – bieg, po prawej PODANIE i STRZAŁ (przytrzymaj = mocniej), bez piłki – wślizg. Klawiatura: strzałki, spacja = podanie, M = strzał (gracz 2: WASD, F = podanie, G = strzał). Pad: drążek, A = podanie, B = strzał, Start = pauza.')),
-  );
-}
-
-/** KICKABOUT with a football for the O (static SVG markup). */
-const BALL_SVG = '<svg class="ball" viewBox="-50 -50 100 100" aria-hidden="true"><defs><clipPath id="ball-clip"><circle r="46"/></clipPath></defs><circle r="46" fill="#fff"/><g clip-path="url(#ball-clip)" fill="#111"><polygon points="0.0,-16.0 15.2,-4.9 9.4,12.9 -9.4,12.9 -15.2,-4.9"/><polygon points="0.0,-34.0 -12.4,-43.0 -7.6,-57.5 7.6,-57.5 12.4,-43.0"/><polygon points="32.3,-10.5 37.1,-25.0 52.3,-25.0 57.1,-10.5 44.7,-1.5"/><polygon points="20.0,27.5 35.3,27.5 40.0,42.0 27.6,51.0 15.3,42.0"/><polygon points="-20.0,27.5 -15.3,42.0 -27.6,51.0 -40.0,42.0 -35.3,27.5"/><polygon points="-32.3,-10.5 -44.7,-1.5 -57.1,-10.5 -52.3,-25.0 -37.1,-25.0"/><path d="M0.0 -16.0L0.0 -36.0 M15.2 -4.9L34.2 -11.1 M9.4 12.9L21.2 29.1 M-9.4 12.9L-21.2 29.1 M-15.2 -4.9L-34.2 -11.1" stroke="#333" stroke-width="2.5"/></g><circle r="46" fill="none" stroke="#111" stroke-width="4"/></svg>';
-function logo() {
-  const el = h('div', { className: 'logo', role: 'img', ariaLabel: 'Kickabout' });
-  el.innerHTML = `KICKAB${BALL_SVG}UT`;
-  return el;
+  ));
 }
 
 export const allTeams = (): TeamDef[] => TEAMS.map((t) => team(t.id, customTeams()));
@@ -62,7 +60,7 @@ function friendly(app: App, state = { home: TEAMS[0].id, away: TEAMS[1].id, hh: 
     select(tr('Steruje'), state.ah, CONTROL, (v) => { state.ah = v; }),
     btn(tr('Skład i taktyka gości'), () => lineupScreen(team(state.away, customTeams()), state.sides[1], again), 'ghost'),
     select(tr('Murawa'), state.pitch, pitchOptions(), (v) => { state.pitch = v; }),
-    h('p', { className: 'hint' }, tr('Długość: {0} min • dogrywka: {1} • karne: {2} (zmień w Opcjach)', o.minutes, o.extraTime ? 'tak' : 'nie', o.penalties ? 'tak' : 'nie')),
+    h('p', { className: 'hint' }, tr('Długość: {0} min • dogrywka: {1} • karne: {2} (zmień w Opcjach)', o.minutes, o.extraTime ? tr('tak') : tr('nie'), o.penalties ? tr('tak') : tr('nie'))),
     row(back(() => app.menu()), btn(tr('Graj!'), () => {
       const custom = customTeams();
       const spec = makeSpec(
@@ -92,6 +90,7 @@ export function optionsScreen(app: App) {
     toggle(tr('Dźwięk'), o.sound, set('sound')),
     toggle(tr('Muzyka w menu'), o.music, set('music')),
     select(tr('Język / Language'), lang(), LANGS, (v) => setLang(v)),
+    btn(tr('Sterowanie'), () => controlsHelp(() => optionsScreen(app))),
     back(() => app.menu()),
   );
 }
@@ -137,35 +136,68 @@ export function lineupScreen(t: TeamDef, side: Partial<Side>, done: () => void) 
 
 /** In-match squad: tactic changes and substitutions go through the simulation as commands. */
 function liveSquad(app: App, run: MatchRun, t: number) {
-  const s = run.s;
-  let picked = -1;
-  const names = run.info.players[t];
+  const s = run.s, names = run.info.players[t];
+  let off = -1, on = -1; // pitch slot coming off, squad index coming on
+  const surname = (n: number) => names[n].split(' ').at(-1)!;
+  const kit = (pos: number) => (pos === 0 ? run.info.keepers[t] : run.info.kits[t].shirt);
   const draw = () => {
-    const shape = s.tactics[t][s.tactic[t]];
-    const pend = s.pending?.[t] ?? [], mark = (waits: boolean) => (waits ? ' ⇄' : '');
-    const rows = s.teams[t].map((p, i) => [tr(POS[lineOf(shape[i], i)]), names[p.n] + (p.off ? ` (${tr('cz. k.')})` : p.yel ? ' 🟨' : '') + mark(pend.some(([a]) => a === i)), p.pos === 0 ? p.gk : rating(p)]);
-    const bench = s.bench[t].map((n) => [tr('ław'), names[n] + mark(pend.some(([, b]) => b === n)), s.squads[t][n].pos === 0 ? s.squads[t][n].gk : rating(s.squads[t][n])]);
-    show(
-      // Waiting changes count as made, in one stoppage.
-      title(tr('Zmiany i taktyka'), tr('Zmiany: {0} z 5, przerwy na zmiany: {1} z 3 — dotknij zawodnika na boisku, potem rezerwowego', s.subsLeft[t] - pend.length, Math.max(0, s.subWindows[t] - (pend.length ? 1 : 0)))),
-      h('p', { className: 'sub' }, tr('Przepisy: do 5 zmian w najwyżej 3 przerwach w grze; zmiany w przerwie meczu się nie liczą, dogrywka daje jedną zmianę i jedną przerwę więcej. Zmieniony zawodnik nie wraca na boisko.')),
-      select(tr('Taktyka'), s.tactic[t], tacticNames().slice(0, s.tactics[t].length).map((n, i): [number, string] => [i, n]), (v) => { run.command(t, cmd(CMD_TACTIC, v)); setTimeout(draw, 50); }),
-      table(['', tr('Zawodnik'), tr('Oc')], [...rows, ...bench], (i) => {
-        if (i < 11) { picked = i; return draw(); }
-        if (picked < 0) return toast(tr('Najpierw wybierz zawodnika na boisku'));
-        if (noMoreSubs(s)) return toast(tr('Przed rzutami karnymi i w ich trakcie nie ma zmian'));
-        const n = s.bench[t][i - 11], takeBack = pend.some(([a, b]) => a === picked && b === n);
-        if (!takeBack) {
-          if (s.subsLeft[t] <= pend.filter(([a, b]) => a !== picked && b !== n).length) return toast(tr('Wykorzystano wszystkie zmiany'));
-          if (!subAllowed(s, t)) return toast(tr('Wykorzystano wszystkie przerwy na zmiany'));
-          if (!stoppage(s) && !s.teams[t][picked].off) toast(tr('Zmiana przy najbliższej przerwie w grze'));
-        }
-        run.command(t, cmd(CMD_SUB, picked, n));
-        picked = -1;
-        setTimeout(draw, 50);
-      }, (i) => i === picked),
-      btn(tr('Gotowe'), () => pauseMenu(app, run), 'primary'),
-    );
+    const shape = s.tactics[t][s.tactic[t]], deepest = Math.max(...shape.map((x) => x[1]));
+    const pend = s.pending?.[t] ?? [];
+    // Waiting changes count as made, in one stoppage.
+    const extra = s.extraTime && s.period >= 2 ? 1 : 0;
+    const dots = (label: string, left: number, all: number) => h('span', { role: 'img', ariaLabel: `${label}: ${left}/${all}` },
+      label, ...Array.from({ length: all }, (_, i) => h('i', { className: i < left ? 'on' : '' })));
+    const spot = (p: State['teams'][number][number], i: number) => {
+      const waits = pend.find(([a]) => a === i);
+      const el = h('button', {
+        disabled: !!p.off, ariaPressed: String(off === i),
+        ariaLabel: `${p.n + 1} ${names[p.n]}${p.off ? ` (${tr('cz. k.')})` : p.yel ? `, ${tr('Żółta kartka')}` : ''}${waits ? ` ⇄ ${names[waits[1]]}` : ''}`,
+        onclick: () => { off = i; draw(); },
+      }, shirt(kit(p.pos), p.n + 1), h('span', {}, surname(p.n)), !p.off && p.yel > 0 && h('i'), waits && h('b', {}, '⇄'));
+      el.dataset.key = `off${i}`;
+      // Across the pitch as in the tactic; our goal at the bottom, the most advanced man at the top.
+      el.style.setProperty('--x', String(Math.max(0, Math.min(1, (shape[i][0] - 100) / 800))));
+      el.style.setProperty('--y', String(1 - shape[i][1] / deepest));
+      return el;
+    };
+    const sub = (n: number) => {
+      const p = s.squads[t][n], waits = pend.find(([, b]) => b === n);
+      const el = h('button', { ariaPressed: String(on === n), onclick: () => { on = n; draw(); } },
+        shirt(kit(p.pos), n + 1), h('span', {}, names[n], waits && ` ⇄ ${surname(s.teams[t][waits[0]].n)}`), tr(POS[p.pos]), h('b', {}, p.pos === 0 ? p.gk : rating(p)));
+      el.dataset.key = `on${n}`;
+      return h('li', {}, el);
+    };
+    const takeBack = pend.some(([a, b]) => a === off && b === on);
+    const change = () => {
+      if (noMoreSubs(s)) return toast(tr('Przed rzutami karnymi i w ich trakcie nie ma zmian'));
+      if (!takeBack) {
+        if (s.subsLeft[t] <= pend.filter(([a, b]) => a !== off && b !== on).length) return toast(tr('Wykorzystano wszystkie zmiany'));
+        if (!subAllowed(s, t)) return toast(tr('Wykorzystano wszystkie przerwy na zmiany'));
+        if (!stoppage(s) && !s.teams[t][off].off) toast(tr('Zmiana przy najbliższej przerwie w grze'));
+      }
+      run.command(t, cmd(CMD_SUB, off, on));
+      off = on = -1;
+      setTimeout(draw, 50);
+    };
+    const tactic = select('', s.tactic[t], tacticNames().slice(0, s.tactics[t].length).map((n, i): [number, string] => [i, n]), (v) => { run.command(t, cmd(CMD_TACTIC, v)); setTimeout(draw, 50); }).querySelector('select')!;
+    tactic.ariaLabel = tr('Taktyka');
+    // Redrawing must not lose the keyboard focus or the place in the bench list.
+    const focused = (document.activeElement as HTMLElement | null)?.dataset.key, scrolled = document.querySelector('.bench')?.scrollTop ?? 0;
+    const bench = h('ul', { className: 'bench' }, ...s.bench[t].map(sub));
+    const apply = btn(takeBack ? tr('Cofnij zmianę') : tr('Zrób zmianę'), change, 'primary');
+    apply.disabled = off < 0 || on < 0 || !!s.teams[t][off].off;
+    show(h('div', { className: 'squad' },
+      h('header', {}, h('h1', {}, tr('Zmiany')), tactic,
+        h('div', { className: 'dots' },
+          dots(tr('Zmiany'), s.subsLeft[t] - pend.length, 5 + extra),
+          dots(tr('Przerwy'), Math.max(0, s.subWindows[t] - (pend.length ? 1 : 0)), 3 + extra))),
+      h('div', { className: 'pitch' }, ...s.teams[t].map(spot)),
+      h('p', { className: 'prompt', ariaLive: 'polite' }, off < 0 ? tr('Dotknij zawodnika na boisku') : tr('Schodzi {0}, wchodzi:', names[s.teams[t][off].n])),
+      bench,
+      row(back(() => pauseMenu(app, run)), apply),
+    ));
+    bench.scrollTop = scrolled;
+    if (focused) document.querySelector<HTMLElement>(`[data-key="${focused}"]`)?.focus();
   };
   draw();
 }
@@ -197,7 +229,7 @@ export function fullTime(app: App, run: MatchRun, next: () => void) {
     title(tr('Koniec meczu')),
     h('div', { className: 'score' }, `${info.names[0]} ${s.score[0]} : ${s.score[1]} ${info.names[1]}`),
     ...[0, 1].filter((t) => tooFew(s, t)).map((t) => h('p', { className: 'sub' }, tr('Walkower: {0} ma mniej niż 7 zawodników', info.names[t]))),
-    s.so && h('p', { className: 'sub' }, `rzuty karne ${s.so.goals[0]}:${s.so.goals[1]}`),
+    s.so && h('p', { className: 'sub' }, `${tr('Rzuty karne')} ${s.so.goals[0]}:${s.so.goals[1]}`),
     timeline(s, info.players),
     table(['', info.shorts[0], info.shorts[1]], statRows(s).map(([l, a, b]) => [l, a, b])),
     run.highlights.length > 0 && btn(tr('Obejrzyj gole ({0})', run.highlights.length), () => playAll(app, run.highlights, () => fullTime(app, run, next))),
@@ -222,22 +254,25 @@ function matchReport(app: App, run: MatchRun) {
     title(tr('Przebieg meczu'), `${info.names[0]} ${s.score[0]}:${s.score[1]} ${info.names[1]} — ${minute(s)}'`),
     timeline(s, info.players) ?? h('p', { className: 'sub' }, tr('Na razie bez goli i kartek.')),
     table(['', info.shorts[0], info.shorts[1]], statRows(s).map(([l, a, b]) => [l, a, b])),
-    btn(tr('← Wstecz'), () => pauseMenu(app, run), 'primary'),
+    back(() => pauseMenu(app, run)),
   );
 }
 
 /** How to play: touch, keyboard and gamepad. */
-export function controlsHelp(back: () => void) {
-  const rows = (list: [string, string][]) => Object.assign(table([tr('Akcja'), tr('Jak')], list), { className: 'help' });
+export function controlsHelp(done: () => void) {
+  const rows = (list: [string, Child][]) => table([tr('Akcja'), tr('Jak')], list, undefined, undefined, 'help');
+  const pass = tr('PODANIE'), shot = tr('STRZAŁ');
+  // The buttons on the pitch carry icons: show each beside its name.
+  const marked = (text: string) => h('span', {}, ...text.split(new RegExp(`(${pass}|${shot})`)).flatMap((x) => (x === pass ? [actionIcon('pass'), x] : x === shot ? [actionIcon('shot'), x] : [x])));
   show(
     title(tr('Sterowanie'), tr('Sterujesz zawodnikiem ze strzałką ▼ — przełącza się sam na najbliższego piłki.')),
     h('h3', {}, tr('Dotyk')),
     rows([
       [tr('Ruch'), tr('Połóż palec w lewej części ekranu i przesuwaj — to drążek')],
-      [tr('Podanie'), tr('Krótko dotknij {0} — do kolegi w kierunku biegu', tr('PODANIE'))],
-      [tr('Strzał'), tr('Przytrzymaj {0} — im dłużej, tym mocniej i wyżej', tr('STRZAŁ'))],
-      [tr('Wślizg'), tr('{0} lub {1}, gdy nie masz piłki', tr('PODANIE'), tr('STRZAŁ'))],
-      [tr('Aut'), tr('Rzut rękami; przytrzymaj {0}, by rzucić dalej', tr('STRZAŁ'))],
+      [tr('Podanie'), marked(tr('Krótko dotknij {0} — do kolegi w kierunku biegu', pass))],
+      [tr('Strzał'), marked(tr('Przytrzymaj {0} — im dłużej, tym mocniej i wyżej', shot))],
+      [tr('Wślizg'), marked(tr('{0} lub {1}, gdy nie masz piłki', pass, shot))],
+      [tr('Aut'), marked(tr('Rzut rękami; przytrzymaj {0}, by rzucić dalej', shot))],
       [tr('Podkręcenie'), tr('Zaraz po kopnięciu: drążek w bok podkręca piłkę, do tyłu ją podnosi')],
       [tr('Pauza'), tr('Przycisk ⏸ w prawym górnym rogu')],
     ]),
@@ -254,7 +289,7 @@ export function controlsHelp(back: () => void) {
       [tr('Strzał'), tr('B lub X (przytrzymaj)')],
       [tr('Pauza'), 'Start'],
     ]),
-    btn(tr('← Wstecz'), back, 'primary'),
+    back(done),
   );
 }
 

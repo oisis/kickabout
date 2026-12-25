@@ -2,7 +2,7 @@
 import { FORMATIONS } from './sim.ts';
 import { TEAMS, POS, team, type TeamDef } from './data.ts';
 import { customTeams, saveCustomTeams, customTactics, saveCustomTactics } from './store.ts';
-import { h, show, title, btn, row, back, select, input, toast } from './ui.ts';
+import { h, show, title, btn, row, back, select, input, toast, scrollBox } from './ui.ts';
 import { teamOptions } from './screens.ts';
 import type { App } from './main.ts';
 import { t as tr } from './i18n.ts';
@@ -46,14 +46,14 @@ function teamEditor(app: App, t: TeamDef) {
       color(tr('Bramkarz'), () => t.keeper, (v) => { t.keeper = v; }),
     ),
     select(tr('Taktyka domyślna'), t.formation, FORMATIONS.map((f, i): [number, string] => [i, f.name]), (v) => { t.formation = v; }),
-    h('table', { className: 'edit' },
+    scrollBox(h('table', { className: 'edit' },
       h('thead', {}, h('tr', {}, ...[tr('Zawodnik'), tr('Poz'), tr('Pod'), tr('Str'), tr('Gło'), tr('Odb'), tr('Kon'), tr('Szy'), tr('Bra')].map((x) => h('th', {}, x)))),
       h('tbody', {}, ...t.players.map((p) => h('tr', {},
         h('td', {}, h('input', { value: p.name, maxLength: 28, oninput: (e: Event) => { p.name = (e.target as HTMLInputElement).value; } })),
         h('td', {}, h('select', { onchange: (e: Event) => { p.pos = (e.target as HTMLSelectElement).selectedIndex; } }, ...POS.map((x, i) => h('option', { selected: i === p.pos }, tr(x))))),
         ...(['pa', 'sh', 'he', 'ta', 'co', 'sp', 'gk'] as const).map((k) => h('td', {}, num(() => p[k], (v) => { p[k] = v; }))),
       ))),
-    ),
+    )),
     row(back(() => editorMenu(app)), btn(tr('Zapisz'), () => {
       const names = t.players.map((p) => p.name.trim());
       if (names.some((n) => !n) || new Set(names).size !== names.length) return toast(tr('Nazwiska muszą być niepuste i różne'));

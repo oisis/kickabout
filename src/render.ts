@@ -8,7 +8,7 @@ import { type Controls, STICK_R, PAUSE_BTN, MIC_BTN, SHOT_BTN, PASS_BTN, inset, 
 import type { MatchInfo } from './store.ts';
 import { t, EVENT_TEXT } from './i18n.ts';
 
-export interface View { humans: number[]; me: number; overlay: string; replay: string; voice?: { muted: boolean; state: string }; live?: string }
+export interface View { humans: number[]; overlay: string; replay: string; voice?: { muted: boolean; state: string }; live?: string }
 
 // Grass stripe colours per pitch surface (see PITCHES).
 const GRASS = [['#a7c4c9', '#b7d2d6'], ['#5b6b2f', '#66763a'], ['#23773a', '#2a8342'], ['#2c8a41', '#349649'], ['#2f9a45', '#37a94f'], ['#579527', '#629f33'], ['#74983a', '#80a342']];

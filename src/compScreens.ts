@@ -72,7 +72,7 @@ function diy(app: App) {
       select(tr('Rodzaj'), state.kind, [['league', tr('Liga')], ['cup', tr('Puchar')], ['tournament', tr('Turniej (grupy + puchar)')]], (v) => { state.kind = v; draw(); }),
       state.kind === 'league' && select(tr('Rundy'), state.rules.rounds, [[1, tr('Jedna runda')], [2, tr('Mecz i rewanż')]], (v) => { state.rules.rounds = v; }),
       state.kind !== 'league' && select(tr('Mecze w pucharze'), state.rules.legs, [[1, tr('Jeden mecz')], [2, tr('Dwumecz')]], (v) => { state.rules.legs = v; }),
-      state.kind === 'tournament' && select(tr('Grupy'), state.rules.groups, [[2, '2 grupy'], [4, '4 grupy'], [8, '8 grup']], (v) => { state.rules.groups = v; }),
+      state.kind === 'tournament' && select(tr('Grupy'), state.rules.groups, [[2, '2'], [4, '4'], [8, '8']], (v) => { state.rules.groups = v; }),
       state.kind === 'tournament' && select(tr('Awans z grupy'), state.rules.advance, [[1, tr('1 drużyna')], [2, tr('2 drużyny')]], (v) => { state.rules.advance = v; }),
       state.kind !== 'cup' && select(tr('Punkty za zwycięstwo'), state.rules.win, [[3, '3'], [2, '2']], (v) => { state.rules.win = v; }),
       state.kind !== 'league' && toggle(tr('Bramki na wyjeździe'), state.rules.awayGoals, (v) => { state.rules.awayGoals = v; }),

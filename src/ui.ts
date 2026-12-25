@@ -26,9 +26,11 @@ export function show(...children: Child[]) {
 }
 
 export const title = (text: string, sub?: string) => h('header', {}, h('h1', {}, text), sub && h('p', { className: 'sub' }, sub));
-export const btn = (label: Child, onclick: () => void, cls = '') => h('button', { className: cls, onclick }, label);
+export const btn = (label: Child | Child[], onclick: () => void, cls = '') => h('button', { className: cls, onclick }, ...[label].flat());
 export const row = (...c: Child[]) => h('div', { className: 'row' }, ...c);
 export const back = (onclick: () => void) => btn(t('← Wstecz'), onclick, 'ghost');
+/** Its own horizontal scroll, so a wide table never widens the page. */
+export const scrollBox = (child: Node) => h('div', { className: 'scroll' }, child);
 
 /** Options may carry a third element: a group label, rendered as <optgroup>. */
 export function select<T extends string | number>(label: string, value: T, opts: ([T, string] | [T, string, string])[], onchange: (v: T) => void) {
@@ -52,10 +54,12 @@ export function input(label: string, value: string, onchange: (v: string) => voi
   return h('label', { className: 'field' }, h('span', {}, label), i);
 }
 
-export function table(head: Child[], rows: Child[][], onRow?: (i: number) => void, highlight?: (i: number) => boolean) {
-  return h('table', {},
+export function table(head: Child[], rows: Child[][], onRow?: (i: number) => void, highlight?: (i: number) => boolean, cls = '') {
+  // Clickable rows work from the keyboard too.
+  const clickable = (i: number) => onRow && { tabIndex: 0, onclick: () => onRow(i), onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onRow(i); } } };
+  return scrollBox(h('table', { className: cls },
     h('thead', {}, h('tr', {}, ...head.map((c) => h('th', {}, c)))),
-    h('tbody', {}, ...rows.map((r, i) => h('tr', { className: `${onRow ? 'click' : ''} ${highlight?.(i) ? 'hl' : ''}`, onclick: onRow ? () => onRow(i) : undefined }, ...r.map((c) => h('td', {}, c))))));
+    h('tbody', {}, ...rows.map((r, i) => h('tr', { className: `${onRow ? 'click' : ''} ${highlight?.(i) ? 'hl' : ''}`, ...clickable(i) }, ...r.map((c) => h('td', {}, c)))))));
 }
 
 export function toast(text: string) {

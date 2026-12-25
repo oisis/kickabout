@@ -19,6 +19,7 @@ function detect(): Lang {
 }
 
 const current: Lang = typeof document === 'undefined' ? 'pl' : detect(); // tests and the server run in Polish
+if (typeof document !== 'undefined' && document.documentElement) document.documentElement.lang = current;
 export const lang = () => current;
 
 export function t(key: string, ...args: (string | number)[]): string {
