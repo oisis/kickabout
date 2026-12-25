@@ -137,6 +137,11 @@ export const atk = (s: State, t: number) => s.sides[t];
 export const ownGoalY = (s: State, t: number) => (s.sides[t] === -1 ? H : 0);
 const GRAVITY = 3, REACH = 520, PASS_MAX_HOLD = 9, STRIKER = 10;
 const RESTART_WAIT = 5 * TICK_HZ;
+const LEGAL_WAIT = 3 * TICK_HZ; // longest extra pause for the taker to reach the ball and opponents to walk away
+const LEGAL_PAD = 200; // walking targets lie this far inside the legal zone: steer() stops 160 short
+const LINE_WIDTH = M / 4; // this close to the goal line a man stands on it
+/** Opponents' distance from the ball at a restart (Laws 13, 15, 17: a corner counts from the 1 m arc). */
+const KEEP_AWAY = { free: CIRCLE_R, corner: CIRCLE_R + M, throw: 2 * M };
 const LINE_AIM = 125; // smallest part (‰) of a kick from a boundary line that points away from it, into the pitch
 const AFTERTOUCH_TICKS = 24, CURVE = 22, LIFT = 3; // 0.4 s window; sideways bend ‰ of speed per tick; lift/dip per tick
 
@@ -249,6 +254,65 @@ const active = (p: Player) => !p.off;
 export const restartWaits = (s: State) => !!s.set && !s.set.taken;
 /** The taker may not play the ball again until another player has touched it. */
 const barred = (s: State, t: number, i: number) => !!s.set?.taken && s.set.team === t && s.set.idx === i;
+
+type Spot = NonNullable<State['restart']> | NonNullable<State['set']>;
+
+/** Whether an opponent of the taking side may stand at (x, y); a kick-off (players stand still) and a penalty have no limit here. */
+function isLegal(s: State, r: Spot, x: number, y: number, pad = 0): boolean {
+  if (r.type === 'kickoff' || r.type === 'penalty') return true;
+  if (boxBarred(s, r) && inBox(x, y, ownGoalY(s, r.team), pad)) return false;
+  if (r.type === 'goalkick') return true;
+  // At a free kick he may always stand on his own goal line between the posts.
+  if (r.type === 'free' && Math.abs(y - ownGoalY(s, 1 - r.team)) <= LINE_WIDTH && Math.abs(x - W / 2) <= GOAL_HALF) return true;
+  return dist2({ x, y }, r.x, r.y) >= (KEEP_AWAY[r.type] + pad) ** 2;
+}
+
+const inBox = (x: number, y: number, gy: number, pad: number) => Math.abs(x - W / 2) <= BOX_HALF + pad && Math.abs(y - gy) <= BOX_DEPTH + pad;
+/** The taker's penalty area is closed to opponents at a goal kick and at a free kick from inside it (Laws 13, 16). */
+const boxBarred = (s: State, r: Spot) => r.type === 'goalkick' || (r.type === 'free' && inBox(r.x, r.y, ownGoalY(s, r.team), 0));
+
+/** (x, y) if legal, else the nearest legal spot, never further off the pitch than (x, y) is. */
+function legalSpot(s: State, r: Spot, x: number, y: number, pad = 0): [number, number] {
+  if (isLegal(s, r, x, y, pad)) return [x, y];
+  const x0 = Math.min(x, 0), x1 = Math.max(x, W), y0 = Math.min(y, 0), y1 = Math.max(y, H);
+  const spots: number[][] = [], xs = [x0, x1], ys = [y0, y1];
+  if (boxBarred(s, r)) {
+    const side = BOX_HALF + pad + 1, front = ownGoalY(s, r.team) + atk(s, r.team) * (BOX_DEPTH + pad + 1);
+    xs.push(W / 2 - side, W / 2 + side); ys.push(front);
+    spots.push([x, front], [W / 2 - side, y], [W / 2 + side, y], [W / 2 - side, front], [W / 2 + side, front]);
+  }
+  if (r.type !== 'kickoff' && r.type !== 'penalty' && r.type !== 'goalkick') {
+    const R = KEEP_AWAY[r.type] + pad + 2; // 2 over: integer rounding must not leave him inside
+    const dx = x - r.x, dy = y - r.y, d = isqrt(dx * dx + dy * dy);
+    if (d) spots.push([r.x + div(dx * R, d), r.y + div(dy * R, d)]); // straight out
+    spots.push([r.x - R, r.y], [r.x + R, r.y], [r.x, r.y - R], [r.x, r.y + R]); // he stands on the ball's spot
+    // Where the circle meets a line: the way out for a man squeezed against it.
+    for (const X of xs) if (Math.abs(X - r.x) <= R) { const h = isqrt(R * R - (X - r.x) ** 2) + 1; spots.push([X, r.y - h], [X, r.y + h]); }
+    for (const Y of ys) if (Math.abs(Y - r.y) <= R) { const h = isqrt(R * R - (Y - r.y) ** 2) + 1; spots.push([r.x - h, Y], [r.x + h, Y]); }
+  }
+  if (r.type === 'free') { // the goal line: a walking target on it, a man pushed out no further than its edge
+    const gy = ownGoalY(s, 1 - r.team), band = pad ? 0 : LINE_WIDTH;
+    spots.push([clamp(x, W / 2 - GOAL_HALF, W / 2 + GOAL_HALF), clamp(y, gy - band, gy + band)]);
+  }
+  let best = [x, y], bd = Infinity;
+  for (const [px, py] of spots) {
+    const d = dist2({ x, y }, px, py);
+    if (d < bd && px >= x0 && px <= x1 && py >= y0 && py <= y1 && isLegal(s, r, px, py, pad)) { bd = d; best = [px, py]; }
+  }
+  return [best[0], best[1]];
+}
+
+/** The taker has not walked to the ball yet, or an opponent is still too close. */
+const notReady = (s: State, r: Spot) => dist2(s.teams[r.team][r.idx], r.x, r.y) > M * M || s.teams[1 - r.team].some((p) => !p.off && !isLegal(s, r, p.x, p.y));
+
+/** A walking target of team t made legal while the other side's restart waits. */
+const allowed = (s: State, t: number, x: number, y: number): [number, number] =>
+  restartWaits(s) && s.set!.team !== t ? legalSpot(s, s.set!, x, y, LEGAL_PAD) : [x, y];
+
+/** Opponents inside the forbidden zone are put on its edge. */
+function keepDistance(s: State, r: Spot) {
+  for (const p of s.teams[1 - r.team]) if (!p.off) [p.x, p.y] = legalSpot(s, r, p.x, p.y);
+}
 
 function home(s: State, t: number, i: number): [number, number] {
   const [fx, fd] = s.tactics[t][s.tactic[t]][i];
@@ -378,7 +442,9 @@ function movePlayers(s: State) {
 
 function deadBall(s: State) {
   s.hold = [0, 0];
-  if (--s.timer > 0) {
+  const r = s.restart, late = --s.timer <= 0;
+  // The restart waits a little longer for the taker and for opponents who are still too close.
+  if (!late || (r && s.timer > -LEGAL_WAIT && notReady(s, r))) {
     // After the ball crosses a line it keeps rolling for OUT_ROLL frames before it is placed for the restart.
     if (s.phase === 'out' && s.timer > 60) freeBall(s);
     if (s.phase === 'out' && s.timer === 60) placeBall(s, s.restart!.x, s.restart!.y);
@@ -387,7 +453,6 @@ function deadBall(s: State) {
       netBall(s);
     }
     if (s.phase === 'shootout' || s.phase === 'kickoff') return;
-    const r = s.restart, b = s.ball;
     for (let t = 0; t < 2; t++) {
       s.teams[t].forEach((p, i) => {
         if (p.off) return;
@@ -397,16 +462,15 @@ function deadBall(s: State) {
           y = ownGoalY(s, 1 - r.team) + atk(s, 1 - r.team) * (BOX_DEPTH + 2 * M);
         }
         if (r && r.type === 'penalty' && i === 0 && t !== r.team) [x, y] = [W / 2, ownGoalY(s, t)];
-        if (r && t !== r.team && r.type !== 'penalty' && dist2({ x, y }, b.x, b.y) < CIRCLE_R * CIRCLE_R) {
-          const dx = x - b.x, dy = y - b.y, d = isqrt(dx * dx + dy * dy) || 1;
-          x = b.x + div(dx * CIRCLE_R, d); y = b.y + div(dy * CIRCLE_R, d);
-        }
+        // Once the pause is over an opponent takes the shortest way out.
+        if (r && t !== r.team) [x, y] = legalSpot(s, r, late ? p.x : x, late ? p.y : y, LEGAL_PAD);
         steer(p, x, y, runSpeed(s, p));
       });
     }
     movePlayers(s);
     return;
   }
+  if (r) keepDistance(s, r); // the cap ran out
   switch (s.phase) {
     case 'kickoff':
       startRestart(s, 'kickoff', s.kickoffTeam, s.controlled[s.kickoffTeam], W / 2, H / 2);
@@ -497,12 +561,12 @@ function live(s: State, inputs: readonly number[]) {
       } else if (i === 0) keeper(s, t);
       else if (i === s.controlled[t]) control(s, t, p, inputs[t] | 0);
       else if (i === helper) steer(p, b.x, b.y, div(runSpeed(s, p) * 9, 10));
-      else { const [x, y] = home(s, t, i); steer(p, x, y, div(runSpeed(s, p) * 85, 100)); }
+      else { const [x, y] = allowed(s, t, ...home(s, t, i)); steer(p, x, y, div(runSpeed(s, p) * 85, 100)); }
     });
   }
   if (restartWaits(s)) awaitKick(s);
   movePlayers(s);
-  if (restartWaits(s)) standAtBall(s);
+  if (restartWaits(s)) { keepDistance(s, s.set!); standAtBall(s); }
   else if (s.ownerTeam >= 0) dribble(s);
   else { aftertouch(s, inputs); freeBall(s); }
   contest(s);
@@ -756,6 +820,7 @@ function keeper(s: State, t: number) {
     tx = clamp(b.x, W / 2 - AREA_HALF, W / 2 + AREA_HALF);
     ty = gy + a * Math.max(M, Math.min(div(dist * 45, 100), 6 * M));
   }
+  [tx, ty] = allowed(s, t, tx, ty); // at a free kick close to goal he stays on his line
   steer(k, tx, ty, runSpeed(s, k));
 }
 

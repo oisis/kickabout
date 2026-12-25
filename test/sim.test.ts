@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { newMatch, step, cmd, W, H, M, KICK, UP, DOWN, LEFT, RIGHT, CMD_PAUSE, CMD_SUB, type State, type MatchSetup } from '../src/sim.ts';
+import { newMatch, step, cmd, W, H, M, CIRCLE_R, BOX_HALF, BOX_DEPTH, GOAL_HALF, KICK, UP, DOWN, LEFT, RIGHT, CMD_PAUSE, CMD_SUB, type State, type MatchSetup } from '../src/sim.ts';
 import { cpuInput } from '../src/ai.ts';
 import { TEAMS, teamSetup } from '../src/data.ts';
 
@@ -357,4 +357,122 @@ test('a throw-in or corner cannot be sent off the pitch over the line it was tak
       }
     }
   }
+});
+
+type Spot = NonNullable<State['set']>;
+type Pos = { x: number; y: number };
+
+const inArea = (s: State, team: number, p: Pos) => Math.abs(p.x - W / 2) <= BOX_HALF && Math.abs(p.y - (s.sides[team] === -1 ? H : 0)) <= BOX_DEPTH;
+
+/** What the Laws ask of every man while a restart waits (penalties aside): the offenders, empty when all is well. */
+function offenders(s: State, r: Spot): string[] {
+  const bad: string[] = [], opp = 1 - r.team;
+  const apart = (p: Pos, d: number) => (p.x - r.x) ** 2 + (p.y - r.y) ** 2 >= d * d;
+  s.teams.forEach((team, t) => team.forEach((p, i) => {
+    if (p.off || (t === r.team && (r.type !== 'kickoff' || i === r.idx))) return;
+    const ownHalf = (s.sides[t] === -1 ? p.y - H / 2 : H / 2 - p.y) >= 0;
+    const onOwnLine = Math.abs(p.y - (s.sides[t] === -1 ? H : 0)) <= M / 4 && Math.abs(p.x - W / 2) <= GOAL_HALF;
+    const ok = r.type === 'kickoff' ? ownHalf && (t !== opp || apart(p, CIRCLE_R))
+      : r.type === 'throw' ? apart(p, 2 * M)
+      : r.type === 'corner' ? apart(p, CIRCLE_R + M)
+      : r.type === 'goalkick' ? !inArea(s, r.team, p)
+      : (onOwnLine || apart(p, CIRCLE_R)) && !(inArea(s, r.team, r) && inArea(s, r.team, p));
+    if (!ok) bad.push(`team ${t} player ${i} at ${p.x},${p.y}, ball ${r.x},${r.y}`);
+  }));
+  return bad;
+}
+
+const onPitch = (p: Pos) => p.x >= 0 && p.x <= W && p.y >= 0 && p.y <= H;
+
+/** Steps a dead or waiting ball once: nobody may jump, and nobody but the taker may be pushed off the pitch. */
+function stepChecked(s: State, inputs: number[], where: string, human?: number): void {
+  const before = s.teams.map((team) => team.map((p) => ({ x: p.x, y: p.y }))), phase = s.phase, waiting = s.phase === 'play' && s.set && !s.set.taken;
+  step(s, inputs);
+  if (!(phase === 'out' || waiting) || (s.phase === 'play' && s.set?.type === 'penalty')) return; // a penalty places the keeper
+  const late = phase === 'out' && s.phase === 'play' && s.timer <= -3 * 60; // the cap: put on the edge
+  s.teams.forEach((team, t) => team.forEach((p, i) => {
+    if (p.off) return;
+    if (s.set?.team === t && s.set.idx === i) { // the taker walks to the ball as well
+      if (phase === 'out' && s.phase === 'play' && !late) assert.ok(Math.hypot(p.x - before[t][i].x, p.y - before[t][i].y) <= M + 361, `${where}: the taker jumped to the ball`);
+      return;
+    }
+    const b = before[t][i], run = (88 + p.sp * 5) * 1.25; // held at the edge, the push adds a little to his step
+    if (!late) assert.ok((p.x - b.x) ** 2 + (p.y - b.y) ** 2 <= run * run, `${where}: team ${t} player ${i} jumped ${b.x},${b.y} > ${p.x},${p.y}`);
+    if (onPitch(b) && !(t === 0 && i === human)) assert.ok(onPitch(p), `${where}: team ${t} player ${i} pushed off the pitch`);
+  }));
+}
+
+test('while a restart waits and at the kick everybody stands at a legal distance', (t) => {
+  const seen: Record<string, number> = {};
+  for (let seed = 1; seed <= 100; seed++) {
+    const s = newMatch(seed, setup());
+    while (s.phase !== 'end') {
+      const where = `seed ${seed} frame ${s.frame}`;
+      stepChecked(s, [cpuInput(s, 0), cpuInput(s, 1)], where);
+      const r = s.set;
+      if (s.phase !== 'play' || !r || r.taken || r.type === 'penalty') continue;
+      if (!r.wait) seen[r.type] = (seen[r.type] ?? 0) + 1; // wait 0: the whistle
+      assert.deepEqual(offenders(s, r), [], `${where} ${r.type}`);
+    }
+  }
+  t.diagnostic(JSON.stringify(seen));
+  for (const type of ['kickoff', 'free', 'corner', 'throw', 'goalkick']) assert.ok(seen[type] > 0, type);
+});
+
+/** A restart whistled by hand, with the opponents of the taking team (1 takes, attacking y = H) put where `at` says. */
+function placed(type: Spot['type'] & ('free' | 'corner' | 'throw' | 'goalkick'), x: number, y: number, at: (i: number) => [number, number], down = 0): State {
+  const s = newMatch(9, setup());
+  s.phase = 'out'; s.timer = 61; s.restart = { type, team: 1, idx: 9, x, y };
+  s.teams[0].forEach((p, i) => { const [px, py] = at(i); Object.assign(p, { x: px, y: py, down }); });
+  return s;
+}
+
+const SPOTS: [Spot['type'] & ('free' | 'corner' | 'throw' | 'goalkick'), number, number][] = [
+  ['free', W / 2, H - 6 * M], ['free', W / 2 + 7 * M, H - 2 * M], ['free', M, H - M], // close to the goal attacked
+  ['free', W / 2, 8 * M], ['free', W / 2 - BOX_HALF + M, BOX_DEPTH - M], ['free', W / 2, M], // in the taker's own area
+  ['free', M, M], ['free', W / 2, H / 2],
+  ['corner', 0, H], ['corner', W, H], ['throw', 0, M], ['throw', W, H / 2], ['throw', 0, H], ['goalkick', W / 2, 5632],
+];
+
+test('men on the ball, against the lines, in a corner or lying down all get to a legal spot', () => {
+  for (const [type, x, y] of SPOTS) {
+    const inward = (v: number, max: number) => Math.max(0, Math.min(max, v));
+    const places: ((i: number) => [number, number])[] = [
+      () => [x, y], // on the ball's spot
+      (i) => [inward(x + ((i % 3) - 1) * M, W), inward(y + ((i % 4) - 2) * M, H)], // round it, squeezed against the lines
+      (i) => [x < W / 2 ? 0 : W, inward(y + (i - 5) * M, H)], // on the touchline
+      (i) => [inward(x + (i - 5) * M, W), y < H / 2 ? 0 : H], // on the goal line
+    ];
+    for (const [n, at] of places.entries()) {
+      for (const [down, men] of [[0, 11], [24, 11], [0, 3]]) {
+        const s = placed(type, x, y, at, down), where = `${type} ${x},${y} places ${n} down ${down} men ${men}`;
+        s.teams[0].slice(men).forEach((p) => { p.off = 1; });
+        for (let f = 0; f < 400 && s.phase === 'out'; f++) stepChecked(s, [0, 0], where);
+        assert.equal(s.phase, 'play', where);
+        assert.deepEqual(offenders(s, s.set!), [], where);
+        for (let f = 0; f < 120; f++) stepChecked(s, [0, 0], where);
+        assert.deepEqual(offenders(s, s.set!), [], `${where}, 2 s later`);
+      }
+    }
+  }
+});
+
+test('a human opponent running at the ball stops at the edge; after the kick he is free', () => {
+  for (const [type, x, y] of SPOTS) {
+    const s = placed(type, x, y, (i) => [(10 + i * 4) * M, H / 2]);
+    for (let f = 0; f < 400 && s.phase === 'out'; f++) stepChecked(s, [0, 0], type);
+    for (let f = 0; f < 280; f++) {
+      const p = s.teams[0][s.controlled[0]];
+      stepChecked(s, [(p.x < x ? RIGHT : p.x > x ? LEFT : 0) | (p.y < y ? DOWN : p.y > y ? UP : 0), 0], `${type} ${x},${y}`, s.controlled[0]);
+      assert.deepEqual(offenders(s, s.set!), [], `${type} ${x},${y} frame ${f}`);
+    }
+  }
+  const s = placed('throw', W, H / 2, () => [W / 2, H / 2]);
+  while (s.phase === 'out') step(s, [0, 0]);
+  run(s, 1, KICK, 3);
+  run(s, 1, 0, 1);
+  assert.equal(s.ownerTeam, -1);
+  Object.assign(s.teams[0][s.controlled[0]], { x: W - M, y: H / 2 });
+  step(s, [0, 0]);
+  assert.ok(Math.abs(s.teams[0][s.controlled[0]].x - (W - M)) < M / 2, 'not pushed away any more');
 });
