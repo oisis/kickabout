@@ -1099,18 +1099,20 @@ test('a forward caught offside goes back onside; after the kick one who was onsi
 });
 
 test('forwards of a very attacking tactic hold the offside line: few stand offside when a team-mate kicks', () => {
-  let kicks = 0, flagged = 0;
+  let kicks = 0, flagged = 0, calls = 0;
   for (let seed = 1; seed <= 4; seed++) {
     const s = newMatch(seed, structuredClone(setup({ minutes: 4 })));
     for (const tac of s.tactics[0]) for (const i of [7, 8, 9, 10]) tac[i] = [tac[i][0], 950];
     while (s.phase !== 'end') {
       const [t, i] = [s.ownerTeam, s.ownerIdx];
       step(s, [cpuInput(s, 0), cpuInput(s, 1)]);
-      if (t !== 0 || s.ownerTeam >= 0 || s.lastTouch !== 0 || s.lastIdx !== i) continue; // not a kick of team 0
+      if (t !== 0 || !i || s.phase !== 'play' || s.ownerTeam >= 0 || s.lastTouch !== 0 || s.lastIdx !== i) continue; // not a kick of team 0
       kicks++;
       for (let j = 1; j < 11; j++) if (j !== s.controlled[0] && s.offside! & (1 << j)) flagged++;
     }
+    calls += s.stats.offsides?.[0] ?? 0;
   }
+  assert.ok(calls <= 4, `${calls} offsides in 4 matches`);
   assert.ok(flagged < kicks * 0.8, `${flagged} men offside at ${kicks} kicks`);
 });
 
@@ -1270,6 +1272,33 @@ test('Law 12: a slide into a man without the ball is not whistled while his side
   for (let f = 0; f < 90 && on.phase === 'play'; f++) step(on, [0, 0]);
   assert.deepEqual([on.stats.fouls, on.score], [[0, 0], [1, 0]]);
   assert.deepEqual(shot(W / 2 + 10 * M).stats.fouls, [0, 1], 'going wide');
+});
+
+test('advantage (Law 5): a man taken down as his side shoots gets the foul after all when no goal comes', () => {
+  // Fouled at (x, y), the ball flying at the goal from 10 m.
+  const after = (x: number, y: number, meddle: (s: State) => void) => {
+    const s = lateSlide(x, y, 9, (s) => {
+      s.ownerTeam = s.ownerIdx = -1;
+      Object.assign(s.ball, { x: W / 2, y: 10 * M, z: 0, vx: 0, vy: -250, vz: 0 });
+      meddle(s);
+    });
+    assert.deepEqual([s.phase, s.stats.fouls], ['play', [0, 0]], 'no whistle yet');
+    for (let f = 0; f < 120 && s.phase === 'play'; f++) step(s, [0, 0]);
+    return [s.score, s.stats.fouls, s.restart?.type, s.restart?.team, s.adv];
+  };
+  const saved = (s: State) => { Object.assign(s.teams[1][0], { x: W / 2, y: 2 * M, gk: 40 }); }; // sure hands
+  const over = (s: State) => { Object.assign(s.ball, { z: 6 * M, vz: 60 }); };
+  const slow = (s: State) => { s.ball.vy = -125; }; // stops on the way
+  for (const [name, meddle] of Object.entries({ saved, over, slow })) {
+    assert.deepEqual(after(20 * M, 50 * M, meddle), [[0, 0], [0, 1], 'free', 0, null], name);
+    assert.deepEqual(after(W / 2 - 12 * M, 14 * M, meddle), [[0, 0], [0, 1], 'penalty', 0, null], `${name}, in the area`);
+  }
+  // From a throw-in no goal counts, so there is no advantage to wait for.
+  const thrown = lateSlide(20 * M, 50 * M, 9, (s) => {
+    s.ownerTeam = s.ownerIdx = -1; s.set = { type: 'throw', team: 0, idx: 10, x: 0, y: 10 * M, wait: 0, taken: 1 };
+    Object.assign(s.ball, { x: W / 2, y: 10 * M, z: 0, vx: 0, vy: -250 });
+  });
+  assert.deepEqual(thrown.stats.fouls, [0, 1]);
 });
 
 test('offside: a man the pass was not aimed at lets a shot go past him', () => {

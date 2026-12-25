@@ -142,6 +142,8 @@ export interface State {
   offsideTeam?: number;
   /** Whom the last pass was aimed at, or -1. */
   passTo?: number;
+  /** Advantage (Law 5): man `i` of team `t` took down man `v`, who has just seen his side shoot; no goal, and the foul is given after all. */
+  adv?: { t: number; i: number; v: number } | null;
 }
 /** Language-neutral match events; the UI translates them. */
 export type EventCode = 'goal' | 'miss' | 'save' | 'parry' | 'foul' | 'free' | 'penalty' | 'yellow' | 'red' | 'throw' | 'corner' | 'goalkick' | 'half' | 'et' | 'shootout' | 'end' | 'sub' | 'offside';
@@ -422,7 +424,7 @@ const uninvited = (s: State, t: number, i: number) => i !== s.passTo && !!(flagg
 function goalBound(s: State, t: number): boolean {
   const b = s.ball, a = atk(s, t), v = b.vy * a;
   const d = (ownGoalY(s, 1 - t) - b.y) * a + OUT; // left to go until the whole ball is over the line
-  return s.ownerTeam < 0 && s.lastTouch === t && v > 0 && d <= v * GOAL_BOUND
+  return s.ownerTeam < 0 && s.lastTouch === t && s.set?.type !== 'throw' && !s.set?.indirect && v > 0 && d <= v * GOAL_BOUND
     && Math.abs(b.x + div(b.vx * d, v) - W / 2) < GOAL_HALF;
 }
 
@@ -464,6 +466,7 @@ function placeBall(s: State, x: number, y: number) {
   s.set = null;
   s.penaltyKick = s.shot = null;
   s.offside = 0;
+  s.adv = null;
 }
 
 /** The whistle: the ball lies on the spot and the taker stands at it until he kicks. */
@@ -672,7 +675,7 @@ function live(s: State, inputs: readonly number[]) {
     // Without the ball, the second-nearest player presses too.
     const helper = s.ownerTeam === t || s.pk || restartWaits(s) ? -1 : nearestOutfield(s, t, b.x, b.y, s.controlled[t], flagged(s, t));
     // With the ball theirs or loose, men the stick does not steer stay onside.
-    const line = s.pk || s.ownerTeam === 1 - t || noOffside(s) ? null : offsideLine(s, t), a = atk(s, t);
+    const line = s.ownerTeam === 1 - t || noOffside(s) ? null : offsideLine(s, t), a = atk(s, t);
     s.teams[t].forEach((p, i) => {
       if (p.off) return;
       if (p.cool > 0) p.cool--;
@@ -715,6 +718,8 @@ function live(s: State, inputs: readonly number[]) {
   if (s.pk && s.pk.kicked) s.pk.t++;
   else if (s.pk && s.phase === 'play' && ++s.pk.wait > 600 && s.ownerTeam === s.pk.team) kick(s, s.pk.team, s.teams[s.pk.team][s.pk.idx], 20); // nobody shoots in 10 s (a player left the phone): he shoots himself
   rules(s);
+  const adv = s.adv;
+  if (adv && (s.phase === 'out' || (s.phase === 'play' && !goalBound(s, 1 - adv.t)))) foul(s, adv.t, s.teams[adv.t][adv.i], s.teams[1 - adv.t][adv.v]);
   if (s.phase !== 'play' || s.period === 4 || restartWaits(s)) return;
   if (s.penaltyKick && penaltyOver(s, s.penaltyKick)) s.penaltyKick = null;
   const end = periodEnd(s);
@@ -1138,8 +1143,10 @@ function contest(s: State) {
         const ahead = (q: Player) => (q.x - p.x) * p.fx + (q.y - p.y) * p.fy > 0;
         const hit = s.teams[1 - t].find((q) => !q.off && !q.down && !q.slide
           && dist2(p, q.x, q.y) < (q === o ? HIT_OWNER : HIT_MAN) ** 2 && (q === o || ahead(q)));
-        if (hit && goalBound(s, 1 - t)) p.played = true; // no whistle takes a goal away
-        else if (hit) { foul(s, t, p, hit); return; }
+        if (hit && goalBound(s, 1 - t)) { // no whistle takes a goal away: live() gives the foul if none comes
+          s.adv ??= { t, i, v: s.teams[1 - t].indexOf(hit) };
+          p.played = true; hit.down = GOAL_BOUND; hit.fell = 1; // he lies there until it is settled
+        } else if (hit) { foul(s, t, p, hit); return; }
         continue;
       }
       if (o && rnd(s, 100) < 30 - p.ta * 3) { foul(s, t, p, o); return; } // mistimed
