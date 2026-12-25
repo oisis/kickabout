@@ -47,7 +47,7 @@ Status: approved 2026-12-25.
 
 - [x] T3.1: The whole ball must cross the line for a goal or out (Laws 9, 10), using the drawn ball size. Files: `src/sim.ts`, tests. Done when: centre over the line is play on, whole ball over is a goal or out.
 - [x] T3.2: Back-pass (Law 12): the keeper plays it with his feet, can be challenged and releases it quickly. Hands stay allowed after a header. Files: `src/sim.ts`, tests. Done when: both cases are tested.
-- [ ] T3.3: Forwards hold the offside line by themselves, because the player cannot steer them. Files: `src/sim.ts`, tests. Done when: a very attacking custom tactic gives about 0 offside receptions in 100 matches (today 178).
+- [x] T3.3: Forwards hold the offside line by themselves, because the player cannot steer them. Files: `src/sim.ts`, tests. Done when: a very attacking custom tactic gives about 0 offside receptions in 100 matches (today 178).
 - [ ] T3.4: Offside (Law 11) with an indirect free kick, a whistle and the one-word label from T7.5. Files: `src/sim.ts`, `src/ai.ts`, `src/match.ts`, `src/i18n.ts`, `src/lang.ts`, tests. Done when: tests cover offside, level, own half, throw-in, corner, goal kick and a rebound off the keeper. Needs T2.2, T3.3.
 - [ ] T3.5: Slides on a player without the ball, or on the keeper, are fouls (Law 12). Files: `src/sim.ts`, tests. Done when: both cases give a foul, and fouls per match stay near today's 6.6.
 - [ ] T3.6: Cards depend on the foul: red for stopping a clear chance outside the area, yellow inside it; otherwise reds are rare. Files: `src/sim.ts`, tests. Done when: both cases are tested, and there are at most 0.5 reds per 20-minute match.

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { newMatch, step, cmd, W, H, M, CIRCLE_R, PEN_SPOT, BALL_R, LINE_HALF, BOX_HALF, BOX_DEPTH, GOAL_HALF, KICK, UP, DOWN, LEFT, RIGHT, CMD_PAUSE, CMD_SUB, type State, type MatchSetup } from '../src/sim.ts';
+import { newMatch, step, cmd, W, H, M, CIRCLE_R, PEN_SPOT, BALL_R, LINE_HALF, BOX_HALF, BOX_DEPTH, GOAL_HALF, KICK, UP, DOWN, LEFT, RIGHT, CMD_PAUSE, CMD_SUB, offsideLine, type State, type MatchSetup } from '../src/sim.ts';
 import { cpuInput } from '../src/ai.ts';
 import { TEAMS, teamSetup } from '../src/data.ts';
 
@@ -943,4 +943,72 @@ test('Law 12: a keeper with the ball at his feet never plays it towards his own 
     for (let f = 0; f < 40 && s.ownerIdx === 0; f++) step(s, [0, 0]);
     assert.ok(s.ownerTeam < 0 && s.ball.vy < 0, `seed ${seed}: not cleared away from his goal`);
   }
+});
+
+/** Team 0 (attacking y = 0) has the ball at (W/2, H/2) with man 5; the opponents stand still, their line 30 m out. */
+function attack(): State {
+  const s = newMatch(1, setup());
+  s.phase = 'play';
+  s.teams[1].forEach((p, i) => Object.assign(p, { x: (4 + 6 * i) * M, y: i ? 30 * M : M, down: 10000 }));
+  s.teams[0].forEach((p, i) => Object.assign(p, { x: (4 + 6 * i) * M, y: H - 20 * M }));
+  Object.assign(s.teams[0][5], { x: W / 2, y: H / 2, fx: 0, fy: -1000 });
+  Object.assign(s, { ownerTeam: 0, ownerIdx: 5, lastTouch: 0, lastIdx: 5 });
+  return s;
+}
+
+test('offside position (Law 11): level is onside, and nobody is offside in his own half', () => {
+  const s = attack();
+  Object.assign(s.ball, { y: H / 2 });
+  assert.equal(offsideLine(s, 0), 30 * M); // the second-last opponent, the keeper being the last
+  s.teams[1][1].off = 1;
+  s.teams[1].slice(2).forEach((p) => (p.y = H - 30 * M)); // now only the keeper is in their half
+  assert.equal(offsideLine(s, 0), H / 2);
+  s.teams[1][2].y = 30 * M;
+  Object.assign(s.teams[0][9], { y: 30 * M });
+  Object.assign(s.teams[0][10], { y: 30 * M - M });
+  for (const i of [9, 10]) s.teams[0][i].down = 2; // where they are when the bits are taken
+  step(s, [0, 0]);
+  assert.equal(s.offside, 1 << 10);
+});
+
+test('a forward caught offside goes back onside; after the kick one who was onside runs on, the other does not', () => {
+  const s = attack();
+  for (const i of [9, 10]) s.tactics[0][s.tactic[0]][i] = [s.tactics[0][s.tactic[0]][i][0], 950];
+  Object.assign(s.teams[0][10], { y: 20 * M });
+  for (let i = 0; i < 300; i++) step(s, [0, 0]);
+  assert.equal(s.ownerIdx, 5);
+  for (const i of [9, 10]) assert.ok(s.teams[0][i].y >= offsideLine(s, 0), `${i}: ${s.teams[0][i].y}`);
+
+  s.teams[0][10].y = 20 * M; // caught out again as the ball is played
+  step(s, [0, 0]);
+  Object.assign(s, { ownerTeam: -1, ownerIdx: -1 });
+  Object.assign(s.ball, { vx: 0, vy: 0 });
+  s.teams[0][9].y = 31 * M; // was just onside when it was played
+  // Men 5 and 6 are the two who go for the ball, and they cannot take it for now: it stays loose.
+  Object.assign(s.teams[0][5], { cool: 100 });
+  Object.assign(s.teams[0][6], { x: W / 2 + 2 * M, y: H / 2, cool: 100 });
+  for (let i = 0; i < 60; i++) step(s, [0, 0]);
+  assert.equal(s.ownerTeam, -1);
+  assert.ok(s.teams[0][9].y < offsideLine(s, 0), `onside man held back at ${s.teams[0][9].y}`);
+  assert.ok(s.teams[0][10].y > 20 * M + 4 * M, `offside man stayed at ${s.teams[0][10].y}`);
+});
+
+test('forwards of a very attacking tactic hold the offside line: hardly any offside receptions', () => {
+  let receptions = 0;
+  for (let seed = 1; seed <= 4; seed++) {
+    const s = newMatch(seed, structuredClone(setup({ minutes: 4 })));
+    for (const tac of s.tactics[0]) for (const i of [7, 8, 9, 10]) tac[i] = [tac[i][0], 950];
+    let offside = 0, team = 0;
+    while (s.phase !== 'end') {
+      const [t, i] = [s.ownerTeam, s.ownerIdx];
+      step(s, [cpuInput(s, 0), cpuInput(s, 1)]);
+      if (s.phase !== 'play') offside = 0;
+      else if (t >= 0 && s.ownerTeam < 0 && s.lastTouch === t && s.lastIdx === i) [offside, team] = [s.offside! & ~(1 << i), t]; // a kick
+      else if (offside && !(s.lastTouch === team && !(offside & (1 << s.lastIdx)))) {
+        if (s.lastTouch === team) receptions++;
+        offside = 0;
+      }
+    }
+  }
+  assert.ok(receptions <= 1, `${receptions} offside receptions`);
 });

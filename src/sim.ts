@@ -135,6 +135,8 @@ export interface State {
   penaltyKick?: { team: number; idx: number } | null;
   /** Whose shot the keeper last touched: a goal in off him is still the shooter's. */
   shot?: { team: number; idx: number } | null;
+  /** Bit i: player i of `lastTouch`'s team was in an offside position when his side last played the ball. */
+  offside?: number;
 }
 /** Language-neutral match events; the UI translates them. */
 export type EventCode = 'goal' | 'miss' | 'save' | 'parry' | 'foul' | 'free' | 'penalty' | 'yellow' | 'red' | 'throw' | 'corner' | 'goalkick' | 'half' | 'et' | 'shootout' | 'end' | 'sub';
@@ -149,6 +151,7 @@ const GRAVITY = 3, REACH = 520, PASS_MAX_HOLD = 9, STRIKER = 10;
 const RESTART_WAIT = 5 * TICK_HZ;
 const LEGAL_WAIT = 3 * TICK_HZ; // longest extra pause for the taker to reach the ball and opponents to walk away
 const LEGAL_PAD = 200; // walking targets lie this far inside the legal zone: steer() stops 160 short
+const ONSIDE_MARGIN = M / 2; // how far behind the offside line a man waits
 const LINE_WIDTH = M / 4; // this close to the goal line a man stands on it
 const KEEPER_LINE = 120; // a ball the keeper plays stays at least this far inside a goal line
 /** Opponents' distance from the ball at a restart (Laws 13-15, 17: a corner counts from the 1 m arc). */
@@ -367,6 +370,25 @@ function home(s: State, t: number, i: number): [number, number] {
   d = clamp(d, 30, 950);
   x = clamp(x, 40, 960);
   return [div(x * W, 1000), goalY + a * div(d * H, 1000)];
+}
+
+/**
+ * y of team t's offside line (Law 11): a man beyond it, nearer to the goal he attacks, is in an offside
+ * position; level is onside. It is the second-last opponent, the ball or halfway, whichever is furthest up.
+ */
+export function offsideLine(s: State, t: number): number {
+  const a = atk(s, t), depth = s.teams[1 - t].filter(active).map((p) => p.y * a).sort((x, y) => y - x);
+  return a * Math.max(depth[1], s.ball.y * a, (H / 2) * a);
+}
+
+/** There is no offside straight from a throw-in, a corner or a goal kick. */
+const noOffside = (s: State) => restartWaits(s) && ['throw', 'corner', 'goalkick'].includes(s.set!.type);
+
+/** The `offside` bits of team t as things stand. */
+function offsideMen(s: State, t: number): number {
+  if (noOffside(s)) return 0;
+  const line = offsideLine(s, t);
+  return s.teams[t].reduce((bits, p, i) => (!p.off && (p.y - line) * atk(s, t) > 0 ? bits | (1 << i) : bits), 0);
 }
 
 function steer(p: Player, tx: number, ty: number, max: number) {
@@ -589,17 +611,21 @@ function nearestOutfield(s: State, t: number, x: number, y: number, skip: number
 }
 
 function live(s: State, inputs: readonly number[]) {
-  const b = s.ball;
+  const b = s.ball, touchTeam = s.lastTouch, touchIdx = s.lastIdx;
   pickControlled(s, 0);
   pickControlled(s, 1);
   for (let t = 0; t < 2; t++) {
     // Without the ball, the second-nearest player presses too.
     const helper = s.ownerTeam === t || s.pk || restartWaits(s) ? -1 : nearestOutfield(s, t, b.x, b.y, s.controlled[t]);
+    // With the ball theirs or loose, men the stick does not steer stay onside.
+    const line = s.pk || s.ownerTeam === 1 - t || noOffside(s) ? null : offsideLine(s, t), a = atk(s, t);
     s.teams[t].forEach((p, i) => {
       if (p.off) return;
       if (p.cool > 0) p.cool--;
       // During a penalty only the taker and the defending keeper move (in a shootout, until it is resolved).
       const pkActor = s.pk && ((t === s.pk.team && i === s.pk.idx) || (i === 0 && t !== s.pk.team));
+      // After a team-mate's kick only the men who were offside at it still hold back: the others run on.
+      const holds = line !== null && (s.ownerTeam === t || s.lastTouch !== t || !!((s.offside ?? 0) & (1 << i)));
       // At a kick-off everybody but the taker stands, in his own half.
       const atKickoff = restartWaits(s) && s.set!.type === 'kickoff' && !(t === s.set!.team && i === s.set!.idx);
       const frozen = atKickoff || (s.pk && !pkActor && (!s.pk.kicked || s.period === 4));
@@ -612,7 +638,14 @@ function live(s: State, inputs: readonly number[]) {
       } else if (i === 0) keeper(s, t);
       else if (i === s.controlled[t]) control(s, t, p, inputs[t] | 0);
       else if (i === helper) steer(p, b.x, b.y, div(runSpeed(s, p) * 9, 10));
-      else { const [x, y] = allowed(s, t, ...home(s, t, i)); steer(p, x, y, div(runSpeed(s, p) * 85, 100)); }
+      else {
+        let [x, y] = allowed(s, t, ...home(s, t, i)), pace = 85;
+        if (holds) {
+          if ((y - line) * a > -ONSIDE_MARGIN) y = line - a * ONSIDE_MARGIN;
+          if ((p.y - line) * a > 0) pace = 100; // caught offside: hurry back
+        }
+        steer(p, x, y, div(runSpeed(s, p) * pace, 100));
+      }
     });
   }
   if (restartWaits(s)) awaitKick(s);
@@ -621,6 +654,8 @@ function live(s: State, inputs: readonly number[]) {
   else if (s.ownerTeam >= 0) dribble(s);
   else { aftertouch(s, inputs); freeBall(s); }
   contest(s);
+  // Kept up while the ball is held, so after a kick it tells how they stood when it was struck.
+  if (s.ownerTeam >= 0 || s.lastTouch !== touchTeam || s.lastIdx !== touchIdx) s.offside = offsideMen(s, s.lastTouch);
   if (s.set?.taken && (s.lastTouch !== s.set.team || s.lastIdx !== s.set.idx)) s.set = null; // touched by another player
   if (s.ownerTeam >= 0 && !restartWaits(s)) s.stats.poss[s.ownerTeam]++;
   if (s.pk && s.pk.kicked) s.pk.t++;
