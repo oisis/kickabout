@@ -1,0 +1,105 @@
+# Tickets: KickAbout 3.0
+
+Status: approved 2026-12-25.
+
+- Law numbers refer to the IFAB Laws of the Game 2026/27.
+- Mock-ups: https://claude.ai/artifact/648orsPv92z3C9EgXGuGcs
+- Controls stay as they are: stick, PASS, SHOT.
+- `src/sim.ts` stays deterministic: integers only, `step()` is the only mutator, new `State` fields are optional.
+- `SIM_VERSION` goes from 2 to 3 once, in T2.1. Groups 2-6 are released together, client and server at the same time. Older apps are refused online and must update.
+- Every ticket: lint, build and the full test suite pass before its commit.
+
+## Baseline (measured on 2.5.0)
+
+| What | Today |
+|---|---|
+| Kick-off taker runs on with the ball alone | 200 of 200 |
+| Free kicks taken with an opponent closer than 9.15 m | 1233 of 1278 |
+| Penalties with players encroaching | 35 of 37 |
+| CPU substitutions | 0 in 260 matches |
+| Red cards per 20-minute match | 2.62 |
+| 15 m/s ground pass on normal grass stops after | 12.2 m |
+| Time from standing to full speed | 1 tick (1/60 s) |
+| Outfield players overlapping (< 0.4 m) | 6.1% of play |
+| Centre-back in his own goal area, ball within 35 m | 72.0% |
+| Centre-back behind his own keeper, ball within 35 m | 6.9% |
+| Attackers within 25 m of goal with nobody inside 4 m | 55.9% |
+| Goals per 5-minute CPU match | about 1.6-1.7 |
+
+## Group 1: Server stability and dependencies (branch: fix/server-hardening, base: 98a8aca)
+
+- [ ] T1.1: Malformed requests never stop the API. Catch errors at the two entry points (HTTP handler, WebSocket message); ignore JSON that is not an object; a broken cookie means signed out; a bad URL is a 400. Files: `server/server.ts`, `server/accounts.ts`, `test/server.test.ts`, `test/accounts.test.ts`. Done when: WebSocket `null`, cookie `sid=%`, `GET //` and an object as a team name each have a test, and the server still answers `/healthz` afterwards.
+- [ ] T1.2: Account deleted during a club match. No reward for a user that no longer exists; the other player is still paid. Files: `server/clubs.ts`, `test/clubs.test.ts`. Done when: a test deletes one account mid-match and the match ends normally.
+- [ ] T1.3: Update vulnerable packages: `ws` to 8.23.4 or newer, `vite` past 8.3.6, and transitive `tar`, `cross-spawn`, `minimatch`, `glob`. Files: `package.json`, `package-lock.json`. Done when: `npm audit` reports 0, and the tests, build and API image smoke test pass.
+- [ ] T1.4: Type-check the server and tests in CI. New dev dependency: `@types/ws` (DefinitelyTyped, MIT, 8.18.2; types only, not shipped). Files: `tsconfig.json` or a second config, `package.json`, `.github/workflows/release.yml`, `server/server.ts`. Done when: a deliberate type error in `server/` fails the check.
+- [ ] T1.5: The service worker caches only the game's own files, never API answers, and drops old caches. Files: `public/sw.js`. Done when: offline the game starts, and "My club" reports no connection instead of old data.
+
+## Group 2: Restarts (branch: feature/match-engine-3, base: set at start)
+
+- [ ] T2.1: Version guards and `SIM_VERSION` 3. Prize matches and the fan zone check the version like online play; highlights store it, and those from another version are marked as not playable. Files: `src/sim.ts`, `src/store.ts`, `src/match.ts`, `src/screens.ts`, `src/clubScreens.ts`, `src/net.ts`, `server/clubs.ts`, `server/server.ts`, tests. Done when: an old client is refused with "update the game" and an old highlight does not crash.
+- [ ] T2.2: No second touch at any restart (Laws 8, 13-17). The taker stands at the ball: the stick aims, a short press passes, a long press shoots. He may not play the ball again until someone else touches it. After 5 s without input the ball is passed automatically. The clock stands still until the kick. The CPU learns to restart. The fouler's slide ends at the whistle. Files: `src/sim.ts`, `src/ai.ts`, `test/sim.test.ts`. Done when: over 200 seeds no taker carries the ball or touches it twice, and an idle match still ends.
+- [ ] T2.3: Legal distances: 9.15 m (kick-off, free kick), 9.15 m from the corner arc, 2 m (throw-in), outside the area (goal kick, free kick in the defenders' area). Files: `src/sim.ts`, tests. Done when: every opponent is at a legal distance at the moment of every restart in 100 matches.
+- [ ] T2.4: Penalties (Law 14): other players outside the area, behind the spot, 9.15 m away; a half never ends during a penalty; no backward kick; penalty goals are recorded as penalties; no own goal by a keeper facing his net. Files: `src/sim.ts`, tests. Done when: a test covers each point over 100 seeds.
+- [ ] T2.5: Throw-ins by hand (Law 15) and no direct goal from a throw-in. Files: `src/sim.ts`, `src/render.ts`, `src/screens.ts`, `src/lang.ts`, tests. Done when: a direct goal gives a goal kick, and a screenshot shows the ball in the hands.
+
+## Group 3: Ball, offside, fouls (branch: feature/match-engine-3)
+
+- [ ] T3.1: The whole ball must cross the line for a goal or out (Laws 9, 10), using the drawn ball size. Files: `src/sim.ts`, tests. Done when: centre over the line is play on, whole ball over is a goal or out.
+- [ ] T3.2: Back-pass (Law 12): the keeper plays it with his feet, can be challenged and releases it quickly. Hands stay allowed after a header. Files: `src/sim.ts`, tests. Done when: both cases are tested.
+- [ ] T3.3: Forwards hold the offside line by themselves, because the player cannot steer them. Files: `src/sim.ts`, tests. Done when: a very attacking custom tactic gives about 0 offside receptions in 100 matches (today 178).
+- [ ] T3.4: Offside (Law 11) with an indirect free kick, a whistle and the one-word label from T7.5. Files: `src/sim.ts`, `src/ai.ts`, `src/match.ts`, `src/i18n.ts`, `src/lang.ts`, tests. Done when: tests cover offside, level, own half, throw-in, corner, goal kick and a rebound off the keeper. Needs T2.2, T3.3.
+- [ ] T3.5: Slides on a player without the ball, or on the keeper, are fouls (Law 12). Files: `src/sim.ts`, tests. Done when: both cases give a foul, and fouls per match stay near today's 6.6.
+- [ ] T3.6: Cards depend on the foul: red for stopping a clear chance outside the area, yellow inside it; otherwise reds are rare. Files: `src/sim.ts`, tests. Done when: both cases are tested, and there are at most 0.5 reds per 20-minute match.
+- [ ] T3.7: A team with fewer than seven players loses the match 0:3 (Law 3). Files: `src/sim.ts`, `src/screens.ts`, `src/lang.ts`, tests. Done when: the fifth red card ends the match, and the crash with only a keeper left is gone.
+
+## Group 4: Substitutions, shoot-out, competitions (branch: feature/match-engine-3)
+
+- [ ] T4.1: The CPU makes substitutions. Files: `src/ai.ts`, tests. Done when: CPU teams make at least one change in a normal match.
+- [ ] T4.2: Substitutions only at a stoppage (Law 3) and none for the shoot-out. One made during play waits for the next stoppage, and the menu says so. Files: `src/sim.ts`, `src/screens.ts`, `src/lang.ts`, tests. Done when: both cases are tested.
+- [ ] T4.3: Shoot-out order (Law 10): equal numbers, and everyone including the keeper kicks before anyone kicks twice. Files: `src/sim.ts`, tests. Done when: 11 v 10 gives ten different takers per side.
+- [ ] T4.4: Cup ties are never decided by home advantage: still level after extra time means penalties. Files: `src/compScreens.ts`, `src/competition.ts`, tests. Done when: extra time on with penalties off ends in a shoot-out.
+- [ ] T4.5: Away goals off by default (the option stays); continental finals are one match. Files: `src/competition.ts`, `src/compScreens.ts`, tests. Done when: preset tests pass with a one-leg final.
+
+## Group 5: Physics (branch: feature/match-engine-3)
+
+- [ ] T5.1: Fix the rounding that slows the ball. Integer truncation takes at least 1 unit per tick, so a lob loses about half its speed before the first bounce instead of about 20%. Files: `src/sim.ts`, tests. Done when: measured drag matches the configured 0.2% per tick within 2%.
+- [ ] T5.2: Natural roll: steady deceleration per surface instead of a sudden stop. Pass strength is recalibrated to it. Files: `src/sim.ts`, tests. Done when: a 15 m/s pass on normal grass rolls 25-30 m, surfaces keep their order (frozen longest, muddy shortest), and a pass to a mate still arrives at a playable speed. Needs T5.1.
+- [ ] T5.3: Posts and crossbar. The ball bounces off the frame, with a sound. Files: `src/sim.ts`, `src/match.ts`, `src/audio.ts`, tests. Done when: shots at the post and the bar rebound (today they pass straight through).
+- [ ] T5.4: First touch. A fast ball bounces off the foot or body, depending on the control skill, instead of stopping dead. Files: `src/sim.ts`, tests. Done when: no ball faster than 15 m/s is stopped in one tick (today 216 in 10 matches), and a skilled player controls it better.
+- [ ] T5.5: Players accelerate, brake and turn with weight. Full speed in about 0.35 s, but the first movement on the next tick, so the touch controls stay quick. Files: `src/sim.ts`, `src/ai.ts`, tests. Done when: the times are tested and the manual phone test feels responsive.
+- [ ] T5.6: Players do not run through each other. Files: `src/sim.ts`, tests. Done when: overlap is under 0.5% of play and nobody gets stuck.
+- [ ] T5.7: Dribbling with visible touches: the ball rolls ahead of the foot, further at speed and with weaker control. Files: `src/sim.ts`, tests. Done when: the distance grows with speed, and CPU goals per match stay between 1.2 and 2.5.
+
+## Group 6: AI (branch: feature/match-engine-3)
+
+- [ ] T6.1: Defensive line. Centre-backs stay in front of the keeper, step up when the ball is far away and drop goal-side when it comes closer. The cause today: near our goal the formula in `home()` places them 3 m from the line while the keeper comes out up to 6 m. Files: `src/sim.ts`, tests. Done when: with the ball within 35 m a centre-back is behind the keeper in 0% of play (goal-line scrambles excepted) and in the goal area under 20%.
+- [ ] T6.2: Marking. Defenders pick up attackers near the goal, each a different one, on the goal side. Files: `src/sim.ts`, tests. Done when: unmarked attackers within 25 m drop from 55.9% to under 30%. Needs T6.1.
+- [ ] T6.3: Pressing with cover. One player presses, the second covers the pass or the way to goal instead of both chasing the ball. Files: `src/sim.ts`, tests. Done when: a test shows the second player goal-side of the ball.
+- [ ] T6.4: Support in attack. Team-mates move into free space and make runs, within T3.3's offside line. Files: `src/sim.ts`, `src/ai.ts`, tests. Done when: the ball holder has a free team-mate within 25 m in at least 80% of possession (baseline measured first).
+- [ ] T6.5: Balance after groups 2-6. Files: constants in `src/sim.ts`, `src/ai.ts`. Done when: over 200 CPU matches there are 1.2-2.5 goals per 5-minute match, the stronger team wins more often, and no match hangs.
+
+## Group 7: Mobile look and menu (branch: feature/mobile-ui, base: set at start)
+
+Follows the approved mock-ups. Works from 360 x 640, in portrait and landscape, inside the safe areas.
+
+- [ ] T7.1: Players and ball: heads show hair and skin only, no eyes or other facial features (the current faces are removed); bigger heads and bodies, dark outline, shorts and socks in kit colours, ring under the controlled player, ring under the pass target, larger ball. Drawing only, sizes in the simulation stay. Files: `src/render.ts`. Done when: screenshots at 360 px and 412 px match the mock-up, and drawing holds 60 fps on the emulator.
+- [ ] T7.2: Pitch surroundings: crowd, boards and goal net as in the mock-up, on all seven surfaces. Files: `src/render.ts`. Done when: there are screenshots of every surface.
+- [ ] T7.3: Kits that never look alike. Compare colours by difference, not by exact value (today `#dc2626` against `#b91c1c` counts as different). Files: `src/data.ts`, tests. Done when: no pairing of built-in teams falls below the threshold.
+- [ ] T7.4: Less on the pitch. During play the screen shows only the score with the time, pause, stick and two buttons. Buttons are slightly see-through and carry icons instead of words, with names kept for screen readers. The ball holder's name line and the control hints leave the pitch; the ring and the shirt number show who has the ball. Files: `src/render.ts`, `src/input.ts`. Done when: a screenshot of open play has no text except the scoreboard, and touch areas are at least 48 px.
+- [ ] T7.5: Rules shown by drawing, not by text. A restart shows an aiming arrow; offside shows a line on the pitch. The only text is one word under the scoreboard (for example "Spalony") for about 1.5 s; no banners or cards over the pitch except a goal. Files: `src/render.ts`, `src/lang.ts`. Done when: no message covers the middle of the pitch, the ball or the buttons.
+- [ ] T7.6: Main menu from the mock-up, and one shared style for all other screens. Font: Saira (OFL), bundled as local files so the app works offline; no npm dependency. Files: `index.html`, `src/screens.ts`, `src/ui.ts`, `public/fonts/`, `src/lang.ts`. Done when: the main menu fits 360 x 640 without scrolling, and text contrast is at least 4.5:1.
+- [ ] T7.7: Substitutions on a pitch view: tap a player, then a substitute. Files: `src/screens.ts`, `index.html`, `src/lang.ts`. Done when: a change takes three taps and works in both orientations.
+
+## Group 8: Release documents (branch: feature/mobile-ui)
+
+- [ ] T8.1: README: substitutions (5 in 3 stoppages), image tags, the new rules and new screenshots. Files: `README.md`, `docs/screenshots/`. Done when: every statement matches the code.
+
+## Decisions
+
+| Question | Default in this plan |
+|---|---|
+| Fewer than seven players | Match ends 0:3 |
+| Suspensions between matches (competition rule, not a Law) | Left out |
+| Head-to-head as the first tie-break in groups | Left out; FIFA regulations not verified |
+| Handball, advantage, dropped ball, VAR, offside without touching the ball | Left out: the game has no such concept or needs a referee's judgement |
+| Delay at throw-ins and goal kicks (5 s countdown) | Restart is taken automatically, so the offence cannot occur |
