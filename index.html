@@ -90,7 +90,7 @@
       .dot.keeper { background: #ff7a1a; color: var(--ink); cursor: default; }
       .presets { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; }
       .presets button { padding-inline: 8px; font-size: 16px; }
-      .toast { position: fixed; left: 50%; bottom: calc(24px + var(--safe-bottom)); transform: translateX(-50%); width: max-content; max-width: 90vw; background: var(--ink); border: 2px solid var(--accent); color: var(--fg); padding: 10px 16px; border-radius: 12px; z-index: 10; }
+      .toast { position: fixed; left: 50%; bottom: calc(24px + var(--safe-bottom)); transform: translateX(-50%); width: max-content; max-width: 90vw; background: var(--ink); border: 2px solid var(--accent); color: var(--fg); padding: 10px 16px; border-radius: 12px; z-index: 10; pointer-events: none; }
 
       /* Main menu: the scene takes whatever height the buttons leave. */
       .menu { position: absolute; inset: 0; overflow-y: auto; display: grid; grid-template-rows: minmax(150px, 1fr) auto; background: var(--bg); }
