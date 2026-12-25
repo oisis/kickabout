@@ -24,7 +24,7 @@ const OUT = LINE_HALF + BALL_R;
 export const UP = 1, DOWN = 2, LEFT = 4, RIGHT = 8, KICK = 16;
 export const CMD_PAUSE = 1, CMD_SUB = 2, CMD_TACTIC = 3;
 /** Bump whenever the same inputs give a different match: online players (and the server's copy) must agree. */
-export const SIM_VERSION = 4;
+export const SIM_VERSION = 5;
 /** Online players send a hash of their state every this many frames (the server ignores any other). */
 export const HASH_EVERY = 120;
 export const cmd = (c: number, a = 0, b = 0) => (c << 5) | (a << 8) | (b << 16);

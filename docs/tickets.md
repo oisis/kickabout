@@ -6,7 +6,7 @@ Status: approved 2026-12-25.
 - Mock-ups: https://claude.ai/artifact/648orsPv92z3C9EgXGuGcs
 - Controls stay as they are: stick, PASS, SHOT.
 - `src/sim.ts` stays deterministic: integers only, `step()` is the only mutator, new `State` fields are optional.
-- `SIM_VERSION` is 3 since T2.1. Group 2 was released on its own (2.6.1), so group 3 starts with 4. Every release that changes the course of a match needs a new number, client and server at the same time. Older apps are refused online and must update.
+- `SIM_VERSION` is 3 since T2.1. Group 2 was released on its own (2.6.1), so group 3 started with 4 (released as 2.7.0) and group 4 starts with 5. Every release that changes the course of a match needs a new number, client and server at the same time. Older apps are refused online and must update.
 - Every ticket: lint, build and the full test suite pass before its commit.
 
 ## Baseline (measured on 2.5.0)
@@ -53,7 +53,7 @@ Status: approved 2026-12-25.
 - [x] T3.6: Cards depend on the foul: red for stopping a clear chance outside the area, yellow inside it; otherwise reds are rare. Files: `src/sim.ts`, tests. Done when: both cases are tested, and there are at most 0.5 reds per 20-minute match.
 - [x] T3.7: (brought forward to 2.6.0: the crash could stop the server) A team with fewer than seven players loses the match 0:3 (Law 3). Files: `src/sim.ts`, `src/screens.ts`, `src/lang.ts`, tests. Done when: the fifth red card ends the match, and the crash with only a keeper left is gone.
 
-## Group 4: Substitutions, shoot-out, competitions (branch: feature/match-engine-3)
+## Group 4: Substitutions, shoot-out, competitions (branch: feature/match-engine-3, base: ed2c50a)
 
 - [ ] T4.1: The CPU makes substitutions. Files: `src/ai.ts`, tests. Done when: CPU teams make at least one change in a normal match.
 - [ ] T4.2: Substitutions only at a stoppage (Law 3) and none for the shoot-out. One made during play waits for the next stoppage, and the menu says so. Files: `src/sim.ts`, `src/screens.ts`, `src/lang.ts`, tests. Done when: both cases are tested.
