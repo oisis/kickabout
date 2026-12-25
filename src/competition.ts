@@ -11,7 +11,7 @@ export interface Rules {
   legs: number; // cup ties: 1 or 2
   awayGoals: boolean;
   extraTime: boolean;
-  penalties: boolean;
+  singleFinal?: boolean; // two-legged ties, but the final is one match
   win: number; // points for a win (draw = 1)
   groups: number; // tournament group count
   advance: number; // tournament: teams per group into the knockout
@@ -33,7 +33,7 @@ export interface Competition {
   month: number; // for seasonal pitches
 }
 
-export const DEFAULT_RULES: Rules = { rounds: 2, legs: 1, awayGoals: true, extraTime: true, penalties: true, win: 3, groups: 4, advance: 2 };
+export const DEFAULT_RULES: Rules = { rounds: 2, legs: 1, awayGoals: false, extraTime: true, win: 3, groups: 4, advance: 2 };
 
 const shuffle = <T>(a: T[]) => { const b = [...a]; for (let i = b.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [b[i], b[j]] = [b[j], b[i]]; } return b; };
 
@@ -56,11 +56,11 @@ export function roundRobin(teams: string[], cycles: number, stage: Fixture['stag
 }
 
 function cupRound(c: Competition, teams: string[], round: number): Fixture[] {
-  const out: Fixture[] = [];
+  const out: Fixture[] = [], twoLegs = c.rules.legs === 2 && !(c.rules.singleFinal && teams.length === 2);
   for (let i = 0; i + 1 < teams.length; i += 2) {
     const tie = i / 2;
     out.push({ home: teams[i], away: teams[i + 1], round, stage: 'cup', tie, leg: 1 });
-    if (c.rules.legs === 2) out.push({ home: teams[i + 1], away: teams[i], round: round + 1, stage: 'cup', tie, leg: 2 });
+    if (twoLegs) out.push({ home: teams[i + 1], away: teams[i], round: round + 1, stage: 'cup', tie, leg: 2 });
   }
   return out;
 }
@@ -94,9 +94,15 @@ export function firstLeg(c: Competition, f: Fixture): Fixture | undefined {
   return f.leg === 2 ? c.fixtures.find((x) => x.stage === 'cup' && x.tie === f.tie && x.leg === 1 && x.round === f.round - 1) : undefined;
 }
 
-/** Does this match have to produce a winner (single-leg cup tie or a second leg)? */
+/** Does this match have to produce a winner (a cup tie with no second leg to come)? */
 export function decisive(c: Competition, f: Fixture): boolean {
-  return f.stage === 'cup' && (c.rules.legs === 1 || f.leg === 2);
+  return f.stage === 'cup' && !c.fixtures.some((x) => x.stage === 'cup' && x.leg === 2 && x.tie === f.tie && x.round === f.round + 1);
+}
+
+/** How a fixture is to be played: a match that needs a winner always ends in penalties if still level. */
+export function matchRules(c: Competition, f: Fixture) {
+  const must = decisive(c, f), leg1 = firstLeg(c, f)?.result;
+  return { extraTime: must && c.rules.extraTime, penalties: must, tie: leg1 && { agg: [leg1.a, leg1.h], awayGoals: c.rules.awayGoals } };
 }
 
 export function record(c: Competition, f: Fixture, r: Result, goals: { team: string; name: string }[]) {
@@ -110,8 +116,8 @@ export function record(c: Competition, f: Fixture, r: Result, goals: { team: str
 
 /** Winner of a cup tie whose fixtures are all played. */
 export function tieWinner(c: Competition, round: number, tie: number): string {
-  const legs = c.fixtures.filter((f) => f.stage === 'cup' && f.tie === tie && f.result && (f.round === round || (c.rules.legs === 2 && f.leg === 1 && f.round === round - 1)));
-  const last = legs[legs.length - 1], r = last.result!;
+  const last = c.fixtures.find((f) => f.stage === 'cup' && f.tie === tie && f.round === round)!, r = last.result!;
+  const leg1 = firstLeg(c, last), legs = leg1 ? [leg1, last] : [last];
   if (!last.away) return last.home;
   if (!last.home) return last.away;
   if (r.pens) return r.pens[0] > r.pens[1] ? last.home : last.away;
@@ -119,7 +125,7 @@ export function tieWinner(c: Competition, round: number, tie: number): string {
   for (const l of legs) { goals[l.home] += l.result!.h; goals[l.away] += l.result!.a; away[l.away] += l.result!.a; }
   if (goals[last.home] !== goals[last.away]) return goals[last.home] > goals[last.away] ? last.home : last.away;
   if (c.rules.awayGoals && legs.length === 2 && away[last.home] !== away[last.away]) return away[last.home] > away[last.away] ? last.home : last.away;
-  return r.h >= r.a ? last.home : last.away; // unreachable when the match had to produce a winner
+  return r.h >= r.a ? last.home : last.away; // only for level ties recorded by older versions, which could switch penalties off
 }
 
 function advance(c: Competition) {
@@ -214,8 +220,8 @@ export const PRESETS: Preset[] = [
     ...[1, 2, 3, 4].map((d): Preset => ({ name: leagueLabel(name, d), group: name, kind: 'league', teams: (all) => ids(div(all, code, d)), rules: { rounds: 2 } })),
     { name: t('{0} – puchar kraju', name), group: name, kind: 'cup', teams: (all) => ids(all.filter((x) => !x.national && x.country === code)), rules: { legs: 1 } },
   ]),
-  { name: t('Puchar Kontynentu'), group: t('Europa – kluby'), kind: 'tournament', teams: (all) => ids(continental(all, 0, 4)), rules: { groups: 8, advance: 2, rounds: 2, legs: 2 } },
-  { name: t('Tarcza Kontynentu'), group: t('Europa – kluby'), kind: 'cup', teams: (all) => ids(continental(all, 4, 4)), rules: { legs: 2, awayGoals: true } },
+  { name: t('Puchar Kontynentu'), group: t('Europa – kluby'), kind: 'tournament', teams: (all) => ids(continental(all, 0, 4)), rules: { groups: 8, advance: 2, rounds: 2, legs: 2, singleFinal: true } },
+  { name: t('Tarcza Kontynentu'), group: t('Europa – kluby'), kind: 'cup', teams: (all) => ids(continental(all, 4, 4)), rules: { legs: 2, singleFinal: true } },
   { name: t('Turniej Narodów Europy'), group: t('Reprezentacje'), kind: 'tournament', teams: (all) => ids(byStrength(all.filter((x) => x.national && x.country === 'eu')).slice(0, 16)), rules: { groups: 4, advance: 2, rounds: 1, legs: 1 } },
   { name: t('Turniej Narodów Świata'), group: t('Reprezentacje'), kind: 'tournament', teams: (all) => ids([...all.filter((x) => x.national && x.country === 'world'), ...byStrength(all.filter((x) => x.national && x.country === 'eu')).slice(0, 16)]), rules: { groups: 8, advance: 2, rounds: 1, legs: 1 } },
 ];
@@ -227,5 +233,5 @@ export function stageName(c: Competition, round = c.round): string {
   if (fx.stage === 'group') return t('Faza grupowa – kolejka {0}', round + 1);
   const ties = new Set(roundFixtures(c, round).map((f) => f.tie)).size;
   const name = ties === 1 ? t('Finał') : ties === 2 ? t('Półfinały') : ties === 4 ? t('Ćwierćfinały') : `1/${ties}`;
-  return c.rules.legs === 2 ? t('{0} – mecz {1}', name, fx.leg ?? 1) : name;
+  return fx.leg === 1 && decisive(c, fx) ? name : t('{0} – mecz {1}', name, fx.leg ?? 1);
 }

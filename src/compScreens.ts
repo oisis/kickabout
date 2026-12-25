@@ -1,5 +1,5 @@
 // Competition screens: presets and DIY setup, the hub, tables, scorers, playing fixtures.
-import { create, record, roundFixtures, simulate, standings, topScorers, stageName, isHuman, decisive, firstLeg, PRESETS, DEFAULT_RULES, type Competition, type Fixture, type Kind, type Rules } from './competition.ts';
+import { create, record, roundFixtures, simulate, standings, topScorers, stageName, isHuman, firstLeg, matchRules, PRESETS, DEFAULT_RULES, type Competition, type Fixture, type Kind, type Rules } from './competition.ts';
 import { team, type TeamDef } from './data.ts';
 import { makeSpec, type Side } from './match.ts';
 import { options, slots, saveSlot, deleteSlot, customTeams, download, upload, matchMinutes, minuteOptions } from './store.ts';
@@ -77,7 +77,6 @@ function diy(app: App) {
       state.kind !== 'cup' && select(tr('Punkty za zwycięstwo'), state.rules.win, [[3, '3'], [2, '2']], (v) => { state.rules.win = v; }),
       state.kind !== 'league' && toggle(tr('Bramki na wyjeździe'), state.rules.awayGoals, (v) => { state.rules.awayGoals = v; }),
       state.kind !== 'league' && toggle(tr('Dogrywka'), state.rules.extraTime, (v) => { state.rules.extraTime = v; }),
-      state.kind !== 'league' && toggle(tr('Rzuty karne'), state.rules.penalties, (v) => { state.rules.penalties = v; }),
       select(tr('Długość meczu'), matchMinutes(state.rules.minutes), minuteOptions(), (v) => { state.rules.minutes = v; }),
       h('p', { className: 'sub' }, tr('Drużyny ({0}):', state.teams.size)),
       // Whole leagues or national-team pools are added at once; the list below shows one group at a time.
@@ -152,14 +151,14 @@ function prematch(app: App, c: Comp, f: Fixture) {
 }
 
 function play(app: App, c: Comp, f: Fixture) {
-  const o = options(), must = decisive(c, f), leg1 = firstLeg(c, f);
+  const o = options(), { tie, ...ending } = matchRules(c, f);
   const spec = makeSpec(
     { team: T(f.home), human: c.humans[f.home] ?? 0, ...c.lineups?.[f.home] },
     { team: T(f.away), human: c.humans[f.away] ?? 0, ...c.lineups?.[f.away] },
     o,
-    { minutes: c.rules.minutes, extraTime: must && c.rules.extraTime, penalties: must && (c.rules.penalties || !c.rules.extraTime), month: c.month },
+    { minutes: c.rules.minutes, month: c.month, ...ending },
   );
-  if (leg1?.result) spec.setup.tie = { agg: [leg1.result.a, leg1.result.h], awayGoals: c.rules.awayGoals };
+  if (tie) spec.setup.tie = tie;
   app.startMatch(spec, (s, run) => {
     const result = { h: s.score[0], a: s.score[1], et: s.tick > s.regTicks || undefined, pens: s.so?.goals };
     // Own goals count for the score but not for the scorers' table.

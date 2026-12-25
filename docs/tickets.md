@@ -58,8 +58,8 @@ Status: approved 2026-12-25.
 - [ ] T4.1: The CPU makes substitutions. Files: `src/ai.ts`, tests. Done when: CPU teams make at least one change in a normal match.
 - [ ] T4.2: Substitutions only at a stoppage (Law 3) and none for the shoot-out. One made during play waits for the next stoppage, and the menu says so. Files: `src/sim.ts`, `src/screens.ts`, `src/lang.ts`, tests. Done when: both cases are tested.
 - [ ] T4.3: Shoot-out order (Law 10): equal numbers, and everyone including the keeper kicks before anyone kicks twice. Files: `src/sim.ts`, tests. Done when: 11 v 10 gives ten different takers per side.
-- [ ] T4.4: Cup ties are never decided by home advantage: still level after extra time means penalties. Files: `src/compScreens.ts`, `src/competition.ts`, tests. Done when: extra time on with penalties off ends in a shoot-out.
-- [ ] T4.5: Away goals off by default (the option stays); continental finals are one match. Files: `src/competition.ts`, `src/compScreens.ts`, tests. Done when: preset tests pass with a one-leg final.
+- [x] T4.4: Cup ties are never decided by home advantage: still level after extra time means penalties. Files: `src/compScreens.ts`, `src/competition.ts`, tests. Done when: extra time on with penalties off ends in a shoot-out.
+- [x] T4.5: Away goals off by default (the option stays); continental finals are one match. Files: `src/competition.ts`, `src/compScreens.ts`, tests. Done when: preset tests pass with a one-leg final.
 
 ## Group 5: Physics (branch: feature/match-engine-3)
 

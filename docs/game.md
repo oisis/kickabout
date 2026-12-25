@@ -30,7 +30,7 @@ The game works in portrait and landscape.
 ## Modes
 
 - Friendly: against the computer, two players on one device, or computer against computer.
-- Competitions: a league, a cup (single matches or two legs with away goals) or a tournament (groups, then knockout), ready-made or your own.
+- Competitions: a league, a cup (one or two legs, away goals optional) or a tournament (groups, then knockout), ready-made or your own.
 - Career: 20 seasons, described below.
 - [Online play](online.md) against a random opponent or a friend.
 - [Online club](club.md): your own team on the server. It needs an account.
@@ -46,7 +46,7 @@ The game works in portrait and landscape.
 ## Ready-made competitions
 
 - Each country has divisions I to IV and a national cup for its 48 clubs.
-- Clubs can play the Continental Cup (groups, then two-legged ties) and the Continental Shield (two-legged knockout).
+- Clubs can play the Continental Cup (groups, then two-legged ties) and the Continental Shield (two-legged knockout); each final is a single match.
 - National teams have the European Nations Tournament with 16 teams and the World Nations Tournament with 32.
 
 The names are descriptive and are not UEFA or FIFA brands.

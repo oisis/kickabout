@@ -30,7 +30,7 @@ Gra działa w pionie i w poziomie.
 ## Tryby
 
 - Mecz towarzyski: z komputerem, dwóch graczy na jednym urządzeniu albo komputer kontra komputer.
-- Rozgrywki: liga, puchar (jeden mecz albo dwumecz z bramkami na wyjeździe) lub turniej (grupy, potem puchar), gotowe albo własne.
+- Rozgrywki: liga, puchar (jeden mecz albo dwumecz, bramki na wyjeździe do wyboru) lub turniej (grupy, potem puchar), gotowe albo własne.
 - Kariera: 20 sezonów, opis niżej.
 - [Gra online](online.md) z przypadkowym rywalem albo ze znajomym.
 - [Klub online](club.md): własna drużyna na serwerze. Wymaga konta.
@@ -46,7 +46,7 @@ Gra działa w pionie i w poziomie.
 ## Gotowe rozgrywki
 
 - Każdy kraj ma ligi od I do IV i puchar kraju dla swoich 48 klubów.
-- Kluby mogą grać w Pucharze Kontynentu (grupy, potem dwumecze) i Tarczy Kontynentu (dwumecze).
+- Kluby mogą grać w Pucharze Kontynentu (grupy, potem dwumecze) i Tarczy Kontynentu (dwumecze); finał to jeden mecz.
 - Reprezentacje mają Turniej Narodów Europy dla 16 drużyn i Turniej Narodów Świata dla 32.
 
 Nazwy są opisowe i nie są markami UEFA ani FIFA.

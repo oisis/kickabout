@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { create, record, roundFixtures, simulate, standings, PRESETS, DEFAULT_RULES, roundRobin, type Competition } from '../src/competition.ts';
+import { create, record, roundFixtures, simulate, standings, stageName, matchRules, PRESETS, DEFAULT_RULES, roundRobin, type Competition } from '../src/competition.ts';
 import { TEAMS, team } from '../src/data.ts';
 
 function playOut(c: Competition) {
@@ -43,4 +43,71 @@ test('two-legged tie: away goals decide a level aggregate', () => {
   record(c, l1, { h: 2, a: 1 }, []); // away side scored 1 away goal
   record(c, l2, { h: 1, a: 0 }, []); // 2:2 on aggregate, l2.home scored 1 away goal in leg 1
   assert.equal(c.winner, l2.home);
+});
+
+/** A cup drawn without shuffle surprises: `n` teams, so n = 2 is a final. */
+const cup = (n: number, rules: object = {}) => create('C', 'cup', TEAMS.slice(0, n).map((x) => x.id), {}, { ...DEFAULT_RULES, ...rules });
+
+test('continental finals are one match, the rounds before them two legs', () => {
+  for (const name of ['Puchar Kontynentu', 'Tarcza Kontynentu']) {
+    const p = PRESETS.find((x) => x.name === name)!;
+    const c = create(p.name, p.kind, p.teams(TEAMS), {}, { ...DEFAULT_RULES, ...p.rules });
+    playOut(c);
+    const ko = c.fixtures.filter((f) => f.stage === 'cup');
+    const final = roundFixtures(c, Math.max(...ko.map((f) => f.round)));
+    assert.equal(final.length, 1, name);
+    assert.equal(stageName(c, final[0].round), 'Finał');
+    assert.equal(ko.filter((f) => f.tie === 0 && f.round >= final[0].round - 2).length, 3, `${name}: two-legged semi-final`);
+  }
+});
+
+test('away goals are off by default: a level aggregate goes to penalties', () => {
+  const c = cup(2, { legs: 2 });
+  const [l1, l2] = c.fixtures;
+  record(c, l1, { h: 2, a: 1 }, []);
+  assert.equal(matchRules(c, l2).tie!.awayGoals, false);
+  record(c, l2, { h: 1, a: 0, pens: [3, 4] }, []);
+  assert.equal(c.winner, l2.away);
+});
+
+test('match setup: who plays extra time and penalties', () => {
+  const none = { extraTime: false, penalties: false, tie: undefined };
+  const both = { extraTime: true, penalties: true, tie: undefined };
+  const single = cup(2);
+  assert.deepEqual(matchRules(single, single.fixtures[0]), both);
+  const two = cup(2, { legs: 2 });
+  assert.deepEqual(matchRules(two, two.fixtures[0]), none);
+  record(two, two.fixtures[0], { h: 2, a: 1 }, []);
+  assert.deepEqual(matchRules(two, two.fixtures[1]), { ...both, tie: { agg: [1, 2], awayGoals: false } });
+  const final = cup(2, { legs: 2, singleFinal: true });
+  assert.equal(final.fixtures.length, 1);
+  assert.deepEqual(matchRules(final, final.fixtures[0]), both);
+  const league = create('L', 'league', ['a', 'b'], {}, DEFAULT_RULES);
+  assert.deepEqual(matchRules(league, league.fixtures[0]), none);
+});
+
+test('extra time on with penalties off ends in a shoot-out, also in an old save', () => {
+  const old = JSON.parse(JSON.stringify(cup(2, { penalties: false }))) as Competition;
+  assert.equal(matchRules(old, old.fixtures[0]).penalties, true);
+  const noExtra = cup(2, { extraTime: false });
+  assert.deepEqual(matchRules(noExtra, noExtra.fixtures[0]), { extraTime: false, penalties: true, tie: undefined });
+});
+
+test('an old save with a two-legged final in progress finishes', () => {
+  const fresh = cup(2, { legs: 2, awayGoals: true, penalties: false });
+  record(fresh, fresh.fixtures[0], { h: 1, a: 1 }, []);
+  const c = JSON.parse(JSON.stringify(fresh)) as Competition;
+  assert.equal(stageName(c), 'Finał – mecz 2');
+  assert.equal(stageName(c, 0), 'Finał – mecz 1');
+  playOut(c);
+  assert.ok(c.winner && c.teams.includes(c.winner));
+});
+
+test('computer fixtures never leave a tie level after extra time', () => {
+  for (let i = 0; i < 500; i++) {
+    const c = cup(2, { penalties: false });
+    const [f] = c.fixtures;
+    const { result } = simulate(c, f, team(f.home), team(f.away));
+    assert.ok(result.h !== result.a || result.pens && result.pens[0] !== result.pens[1]);
+  }
 });
