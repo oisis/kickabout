@@ -168,6 +168,7 @@ const KEEP_AWAY = { free: CIRCLE_R, corner: CIRCLE_R + M, throw: 2 * M, penalty:
 /** A throw-in: the ball leaves the hands at HAND_Z and lands at most THROW_REACH away, THROW_MAX with a long press. */
 const HAND_Z = 2500, THROW_REACH = 20 * M, THROW_MAX = 28 * M, THROW_SPACE = 12 * M, CHEST = 1800;
 const LEAVE = 4 * M; // an offside man leaves the ball to an onside team-mate this near it
+const GOAL_BOUND = TICK_HZ * 3 / 2; // how far ahead a ball counts as going in
 const LINE_AIM = 125; // smallest part (‰) of a kick from a boundary line that points away from it, into the pitch
 const AFTERTOUCH_TICKS = 24, CURVE = 22, LIFT = 3; // 0.4 s window; sideways bend ‰ of speed per tick; lift/dip per tick
 
@@ -392,7 +393,7 @@ export function offsideLine(s: State, t: number): number {
 }
 
 /** There is no offside at a penalty, nor straight from a throw-in, a corner or a goal kick. */
-const noOffside = (s: State) => !!s.pk || (restartWaits(s) && ['throw', 'corner', 'goalkick'].includes(s.set!.type));
+const noOffside = (s: State) => (!!s.pk && !s.pk.kicked) || (restartWaits(s) && ['throw', 'corner', 'goalkick'].includes(s.set!.type));
 
 /** The `offside` bits of team t as things stand. */
 export function offsideMen(s: State, t: number): number {
@@ -411,11 +412,25 @@ function judge(s: State) {
   s.passTo = -1;
 }
 
-/** A man offside and off the stick lets the ball go when an onside team-mate is near enough to take it. */
+/** Offside and not the man the pass was aimed at. */
+const uninvited = (s: State, t: number, i: number) => i !== s.passTo && !!(flagged(s, t) & (1 << i));
+
+/**
+ * The loose ball team t played last is on its way into the goal t attacks.
+ * ponytail: straight line over 1.5 s, no height or rolling friction; follow freeBall() if that misjudges.
+ */
+function goalBound(s: State, t: number): boolean {
+  const b = s.ball, a = atk(s, t), v = b.vy * a;
+  const d = (ownGoalY(s, 1 - t) - b.y) * a + OUT; // left to go until the whole ball is over the line
+  return s.ownerTeam < 0 && s.lastTouch === t && v > 0 && d <= v * GOAL_BOUND
+    && Math.abs(b.x + div(b.vx * d, v) - W / 2) < GOAL_HALF;
+}
+
+/** An uninvited man off the stick lets a shot go, and a ball an onside team-mate is near enough to take. */
 function leaves(s: State, t: number, i: number): boolean {
   const off = flagged(s, t), b = s.ball;
-  return !!(off & (1 << i)) && i !== s.controlled[t]
-    && s.teams[t].some((q, j) => j > 0 && !(off & (1 << j)) && !q.off && !q.down && dist2(q, b.x, b.y) < LEAVE * LEAVE);
+  return uninvited(s, t, i) && i !== s.controlled[t]
+    && (goalBound(s, t) || s.teams[t].some((q, j) => j > 0 && !(off & (1 << j)) && !q.off && !q.down && dist2(q, b.x, b.y) < LEAVE * LEAVE));
 }
 
 /** Man i of team t goes for a loose ball: if he is flagged, the whistle goes instead (Law 11: indirect free kick). */
@@ -631,11 +646,11 @@ function pickControlled(s: State, t: number) {
   const cur = s.teams[t][s.controlled[t]];
   if (cur.slide > 0 && !cur.off) return;
   const b = s.ball, px = b.x + b.vx * 8, py = b.y + b.vy * 8;
-  const out = cur.off || barred(s, t, s.controlled[t]);
+  const out = cur.off || barred(s, t, s.controlled[t]) || uninvited(s, t, s.controlled[t]);
   let best = s.controlled[t], bd = out ? Infinity : dist2(cur, px, py);
   for (let i = 1; i < 11; i++) {
     const p = s.teams[t][i], d = dist2(p, px, py);
-    if (active(p) && !p.down && !barred(s, t, i) && (i === s.passTo || !(flagged(s, t) & (1 << i))) && d < bd) { bd = d; best = i; }
+    if (active(p) && !p.down && !barred(s, t, i) && !uninvited(s, t, i) && d < bd) { bd = d; best = i; }
   }
   if (out || cur.down || isqrt(bd) + 3 * M < isqrt(dist2(cur, px, py))) s.controlled[t] = best;
 }
@@ -962,8 +977,8 @@ function keeper(s: State, t: number) {
       b.x = k.x + div(dx * 600, d); b.y = clamp(k.y + div(dy * 600, d), KEEPER_LINE, H - KEEPER_LINE); // released in front of him, not at his feet
       b.vx = div(dx * speed, d); b.vy = div(dy * speed, d); b.vz = best ? 60 : 170;
       s.ownerTeam = s.ownerIdx = -1; s.lastTouch = t; s.lastIdx = 0; k.cool = 12; s.keeperHold = 0; // just long enough not to catch his own throw
+      s.release = s.noHands ? 0 : 24; // only a release from his hands is protected, not a clearance with his feet
       s.noHands = true; // nor may he take it in his hands again before another player has touched it
-      s.release = 24;
     }
     return;
   }
@@ -1043,6 +1058,7 @@ function keeperTouch(s: State, t: number) {
   if (s.lastTouch !== t) { s.shot = { team: s.lastTouch, idx: s.lastIdx }; s.noHands = false; }
   else if (s.lastIdx) s.shot = null;
   s.lastTouch = t; s.lastIdx = 0;
+  s.passTo = -1; // the pass is over
 }
 
 /** A save or a goal is an attempt on target even when it was not struck as a shot (a cross, a deflection). */
@@ -1076,10 +1092,10 @@ function foul(s: State, t: number, slider: Player, victim: Player) {
   s.stats.fouls[t]++;
   victim.down = 45; victim.fell = 1;
   const gy = ownGoalY(s, t);
-  const inBox = Math.abs(victim.x - W / 2) < BOX_HALF && Math.abs(victim.y - gy) < BOX_DEPTH; // where it happened, not where the ball is
+  const spotKick = inBox(victim.x, victim.y, gy, 0); // where it happened, not where the ball is; the lines are in (Law 1)
   // A slide is an attempt to play the ball: DOGSO giving a penalty is only a yellow.
   const dogso = obviousChance(s, t, slider, victim), r = rnd(s, 1000);
-  const straight = dogso ? !inBox : r < 3;
+  const straight = dogso ? !spotKick : r < 3;
   const booked = !straight && (dogso || r < 100);
   const book = (red: number, second: number) => (s.stats.cards ??= []).push( // ??=: highlights saved before cards were recorded
     { t, n: slider.n, min: Math.max(1, minute(s)), red, second });
@@ -1096,14 +1112,14 @@ function foul(s: State, t: number, slider: Player, victim: Player) {
   } else say(s, 'foul');
   if (tooFew(s, t)) return forfeit(s, t);
   const x = clamp(victim.x, M, W - M), y = clamp(victim.y, M, H - M);
-  if (inBox) out(s, f, 'penalty', W / 2, gy + atk(s, t) * PEN_SPOT, 'penalty');
+  if (spotKick) out(s, f, 'penalty', W / 2, gy + atk(s, t) * PEN_SPOT, 'penalty');
   else out(s, f, 'free', x, y, s.event === 'foul' || !s.event ? 'free' : s.event);
 }
 
 function contest(s: State) {
   const b = s.ball;
   if (s.release) s.release--;
-  if (restartWaits(s)) return; // nobody tackles, wins or is fouled at a ball not yet kicked
+  if (restartWaits(s) || overLine(b)) return; // nobody tackles, wins or is fouled at a ball not yet kicked, or out of play
   keeperSave(s, 0);
   keeperSave(s, 1);
   const keeperHasBall = s.ownerIdx === 0 && !s.noHands; // in his hands
@@ -1120,7 +1136,8 @@ function contest(s: State) {
         const ahead = (q: Player) => (q.x - p.x) * p.fx + (q.y - p.y) * p.fy > 0;
         const hit = s.teams[1 - t].find((q) => !q.off && !q.down && !q.slide
           && dist2(p, q.x, q.y) < (q === o ? HIT_OWNER : HIT_MAN) ** 2 && (q === o || ahead(q)));
-        if (hit) { foul(s, t, p, hit); return; }
+        if (hit && goalBound(s, 1 - t)) p.played = true; // no whistle takes a goal away
+        else if (hit) { foul(s, t, p, hit); return; }
         continue;
       }
       if (o && rnd(s, 100) < 30 - p.ta * 3) { foul(s, t, p, o); return; } // mistimed
@@ -1182,6 +1199,9 @@ function header(s: State) {
 
 const OUT_ROLL = 30;
 
+/** The whole ball is over a touchline or a goal line. */
+const overLine = (b: Ball) => b.x < -OUT || b.x > W + OUT || b.y < -OUT || b.y > H + OUT;
+
 function out(s: State, team: number, type: RestartType, x: number, y: number, label: EventCode, idx = -1) {
   if (idx < 0) idx = nearestOutfield(s, team, x, y, -1);
   const crossed = type === 'throw' || type === 'corner' || type === 'goalkick';
@@ -1203,8 +1223,8 @@ function rules(s: State) {
     return;
   }
   if (s.pk && s.pk.kicked && s.pk.t > 30) s.pk = null; // penalty taken: play on
+  if (!overLine(b)) return;
   if (b.x < -OUT || b.x > W + OUT) return out(s, 1 - s.lastTouch, 'throw', clamp(b.x, 0, W), clamp(b.y, 0, H), 'throw');
-  if (b.y >= -OUT && b.y <= H + OUT) return;
   const end = b.y < 0 ? (s.sides[0] === -1 ? 1 : 0) : s.sides[0] === -1 ? 0 : 1; // team defending this end
   // Laws 13, 15: no goal straight from a throw-in or an indirect free kick (s.set lasts until another player
   // touches the ball): goal kick or corner.

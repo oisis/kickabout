@@ -168,6 +168,10 @@ test('Law 12: a slide into a man without the ball is a foul where he stands', ()
   assert.deepEqual([lateSlide(W / 2, 8 * M).restart?.type, lateSlide(W / 2, 8 * M).restart?.team], ['penalty', 0]);
   const att = lateSlide(W / 2, H - 8 * M);
   assert.deepEqual([att.restart?.type, att.restart?.team], ['free', 0], 'team 1 is the attacker there: free kick to the defenders');
+  // The area's lines belong to it (Law 1). The victim has the ball and no stick input, so he stays on the line.
+  for (const [x, y] of [[W / 2, BOX_DEPTH], [W / 2 + BOX_HALF, 8 * M]]) {
+    assert.equal(lateSlide(x, y, 9, (s, _, p) => { s.ownerIdx = s.lastIdx = 9; p.ta = -30; }).restart?.type, 'penalty', `on the line at ${x},${y}`);
+  }
 });
 
 test('Law 12: no foul for hitting a man lying, sliding, sent off or behind, or after the slide has played the ball', () => {
@@ -296,7 +300,7 @@ test('a keeper holding the ball never loses it straight to an opponent: he throw
   for (let seed = 1; seed <= 3; seed++) {
     const s = newMatch(seed, setup({ minutes: 3 }));
     while (s.phase !== 'end') {
-      const held = s.ownerIdx === 0 ? s.ownerTeam : -1;
+      const held = s.ownerIdx === 0 && !s.noHands ? s.ownerTeam : -1; // in his hands
       step(s, [cpuInput(s, 0), cpuInput(s, 1)]);
       if (held >= 0 && !(s.ownerTeam === held && s.ownerIdx === 0) && s.phase === 'play') {
         releases++;
@@ -1017,6 +1021,7 @@ test('Law 12: after releasing it the keeper does not take it in his hands again 
     s.keeperHold = 55;
     step(s, [0, 0]);
     assert.equal(s.ownerTeam, -1, 'released');
+    assert.equal(s.release > 0, !feet, `opponents wait only for a release from his hands, feet ${feet}`);
     Object.assign(s.ball, { x: k.x, y: k.y - 500, z: 0, vx: 0, vy: 0, vz: 0 });
     k.cool = 0;
     step(s, [0, 0]);
@@ -1082,24 +1087,20 @@ test('a forward caught offside goes back onside; after the kick one who was onsi
   assert.ok(s.teams[0][10].y > 20 * M + 4 * M, `offside man stayed at ${s.teams[0][10].y}`);
 });
 
-test('forwards of a very attacking tactic hold the offside line: hardly any offside receptions', () => {
-  let receptions = 0;
+test('forwards of a very attacking tactic hold the offside line: few stand offside when a team-mate kicks', () => {
+  let kicks = 0, flagged = 0;
   for (let seed = 1; seed <= 4; seed++) {
     const s = newMatch(seed, structuredClone(setup({ minutes: 4 })));
     for (const tac of s.tactics[0]) for (const i of [7, 8, 9, 10]) tac[i] = [tac[i][0], 950];
-    let offside = 0, team = 0;
     while (s.phase !== 'end') {
       const [t, i] = [s.ownerTeam, s.ownerIdx];
       step(s, [cpuInput(s, 0), cpuInput(s, 1)]);
-      if (s.phase !== 'play') offside = 0;
-      else if (t >= 0 && s.ownerTeam < 0 && s.lastTouch === t && s.lastIdx === i) [offside, team] = [s.offside! & ~(1 << i), t]; // a kick
-      else if (offside && !(s.lastTouch === team && !(offside & (1 << s.lastIdx)))) {
-        if (s.lastTouch === team) receptions++;
-        offside = 0;
-      }
+      if (t !== 0 || s.ownerTeam >= 0 || s.lastTouch !== 0 || s.lastIdx !== i) continue; // not a kick of team 0
+      kicks++;
+      for (let j = 1; j < 11; j++) if (j !== s.controlled[0] && s.offside! & (1 << j)) flagged++;
     }
   }
-  assert.ok(receptions <= 1, `${receptions} offside receptions`);
+  assert.ok(flagged < kicks * 0.8, `${flagged} men offside at ${kicks} kicks`);
 });
 
 /**
@@ -1116,7 +1117,7 @@ function offsideScene({ from = 40 * M, to = 20 * M, line = 30 * M, restart = '' 
   Object.assign(s.teams[0][10], { x: W / 2, y: to, down: 0 });
   Object.assign(s, { ownerTeam: 0, ownerIdx: 6, lastTouch: 0, lastIdx: 6, controlled: [6, 1] });
   if (restart) s.set = { type: restart, team: 0, idx: 6, x: W / 2, y: from, wait: 0, taken: 0 };
-  if (pk) s.pk = { team: 0, idx: 6, kicked: 1, t: 0, dive: 0, wait: 0 };
+  if (pk) s.pk = { team: 0, idx: 6, kicked: 0, t: 0, dive: 0, wait: 0 };
   step(s, [0, 0]);
   return s;
 }
@@ -1227,12 +1228,11 @@ test('offside men are left out: the pass goes to the onside man in the aim, and 
   assert.ok(s.ball.vx > 0, `passed straight on, vx ${s.ball.vx}`);
 
   const near = offsideScene();
-  Object.assign(near.teams[0][9], { x: W / 2, y: 23 * M, down: 9999 });
+  Object.assign(near.teams[0][9], { x: W / 2, y: 23 * M, down: 0 });
   Object.assign(near.teams[1][1], { y: 22 * M }); // a new line does not undo the judgement
-  near.teams[0][9].down = 0;
   ballTo(near, 0, 10);
-  assert.equal(near.phase, 'play');
-  assert.notEqual(near.ownerIdx, 10);
+  for (let i = 0; i < 90 && near.phase === 'play' && near.ownerTeam < 0; i++) step(near, [UP, 0]); // the stick is his
+  assert.deepEqual([near.phase, near.ownerTeam, near.ownerIdx], ['play', 0, 9]);
 });
 
 test('offside: the stick follows a pass aimed at a man offside, but never moves to one the ball only passes by', () => {
@@ -1248,4 +1248,68 @@ test('offside: the stick follows a pass aimed at a man offside, but never moves 
   Object.assign(by.ball, { x: W / 2 + 2 * M, y: 22 * M, z: 0, vx: 0, vy: 0, vz: 0 });
   for (let i = 0; i < 20; i++) step(by, [0, 0]);
   assert.equal(by.controlled[0], 9);
+});
+
+test('Law 12: a slide into a man without the ball is not whistled while his side\'s shot is going in', () => {
+  const shot = (x: number) => lateSlide(20 * M, 50 * M, 9, (s) => {
+    s.ownerTeam = s.ownerIdx = -1;
+    Object.assign(s.ball, { x, y: 10 * M, z: 0, vx: 0, vy: -250 });
+  });
+  const on = shot(W / 2);
+  for (let f = 0; f < 90 && on.phase === 'play'; f++) step(on, [0, 0]);
+  assert.deepEqual([on.stats.fouls, on.score], [[0, 0], [1, 0]]);
+  assert.deepEqual(shot(W / 2 + 10 * M).stats.fouls, [0, 1], 'going wide');
+});
+
+test('offside: a man the pass was not aimed at lets a shot go past him', () => {
+  const past = (passTo: number) => {
+    const s = offsideScene({ to: 8 * M });
+    s.teams[1][0].off = 1; // no keeper
+    s.ownerTeam = s.ownerIdx = -1; s.passTo = passTo; s.teams[0][6].down = 9999;
+    Object.assign(s.ball, { x: W / 2, y: 8 * M, z: 0, vx: 0, vy: -250 });
+    for (let f = 0; f < 90 && s.phase === 'play'; f++) step(s, [0, 0]);
+    return s.event;
+  };
+  assert.deepEqual([past(-1), past(10)], ['goal', 'offside']);
+});
+
+test('a ball wholly over a line is not saved', () => {
+  for (let seed = 1; seed <= 10; seed++) {
+    const s = newMatch(seed, setup());
+    s.phase = 'play'; s.release = 5; s.lastTouch = 0; s.lastIdx = 10;
+    Object.assign(s.teams[1][0], { x: W / 2, y: 200, cool: 0 });
+    Object.assign(s.ball, { x: W / 2, y: -LINE_HALF - BALL_R - 1, z: 0, vx: 0, vy: 0, vz: 0 });
+    step(s, [0, 0]);
+    assert.deepEqual([s.phase, s.score, s.release], ['goal', [1, 0], 4], `seed ${seed}`);
+  }
+});
+
+test('offside: the stick leaves a man offside when a team-mate plays the ball, also after a parry of a pass to him', () => {
+  const loose = (passTo: number) => {
+    const s = offsideScene();
+    s.ownerTeam = s.ownerIdx = -1; s.passTo = passTo; s.controlled[0] = 10;
+    Object.assign(s.ball, { x: W / 2, y: 20 * M + 600, z: 0, vx: 0, vy: 0, vz: 0 });
+    s.teams[0][10].cool = 30;
+    step(s, [0, 0]);
+    return s.controlled[0];
+  };
+  assert.notEqual(loose(-1), 10); // headed or tackled on: nobody was aimed at
+  assert.equal(loose(10), 10);
+
+  const s = offsideScene();
+  s.teams[1][0].cool = 30; // recovering: the ball just bounces off him
+  s.ownerTeam = s.ownerIdx = -1; s.passTo = 10; s.controlled[0] = 10;
+  Object.assign(s.ball, { x: W / 2, y: M + 300, z: 0, vx: 0, vy: -200, vz: 0 });
+  step(s, [0, 0]);
+  assert.equal(s.passTo, -1);
+  step(s, [0, 0]);
+  assert.notEqual(s.controlled[0], 10);
+});
+
+test('offside: only a penalty not yet kicked is exempt, not the play after it', () => {
+  assert.equal(offsideScene({ pk: true }).offside, 0);
+  const s = offsideScene();
+  s.pk = { team: 0, idx: 6, kicked: 1, t: 0, dive: 0, wait: 0 };
+  step(s, [0, 0]);
+  assert.equal(s.offside, 1 << 10);
 });
