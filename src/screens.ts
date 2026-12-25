@@ -229,6 +229,7 @@ export function controlsHelp(back: () => void) {
       [tr('Podanie'), tr('Krótko dotknij {0} — do kolegi w kierunku biegu', tr('PODANIE'))],
       [tr('Strzał'), tr('Przytrzymaj {0} — im dłużej, tym mocniej i wyżej', tr('STRZAŁ'))],
       [tr('Wślizg'), tr('{0} lub {1}, gdy nie masz piłki', tr('PODANIE'), tr('STRZAŁ'))],
+      [tr('Aut'), tr('Rzut rękami; przytrzymaj {0}, by rzucić dalej', tr('STRZAŁ'))],
       [tr('Podkręcenie'), tr('Zaraz po kopnięciu: drążek w bok podkręca piłkę, do tyłu ją podnosi')],
       [tr('Pauza'), tr('Przycisk ⏸ w prawym górnym rogu')],
     ]),

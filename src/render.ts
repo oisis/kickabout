@@ -2,7 +2,7 @@
 // Reads state only; camera smoothing lives here and never feeds back into the sim.
 import {
   type State, type Player, W, H, M, GOAL_HALF, CROSSBAR, BOX_HALF, BOX_DEPTH,
-  AREA_HALF, AREA_DEPTH, CIRCLE_R, PEN_SPOT, minute,
+  AREA_HALF, AREA_DEPTH, CIRCLE_R, PEN_SPOT, minute, restartWaits,
 } from './sim.ts';
 import { type Controls, STICK_R, PAUSE_BTN, MIC_BTN, SHOT_BTN, PASS_BTN } from './input.ts';
 import type { MatchInfo } from './store.ts';
@@ -35,7 +35,7 @@ export function render(ctx: CanvasRenderingContext2D, s: State, info: MatchInfo,
   ctx.setTransform(k, 0, 0, k, cw / 2 - cam.x * k, ch / 2 - cam.y * k);
   pitch(ctx, s.pitch);
   boards(ctx, info);
-  const things: [number, () => void][] = [[b.y, () => ball(ctx, s)]];
+  const things: [number, () => void][] = [[b.y + (inHands(s) ? 1 : 0), () => ball(ctx, s)]]; // held: over the thrower
   s.teams.forEach((team, t) => team.forEach((p, i) => { if (!p.off) things.push([p.y, () => player(ctx, s, info, view, p, t, i)]); }));
   things.sort((a, z) => a[0] - z[0]).forEach(([, draw]) => draw());
   goalFrame(ctx, H); // near crossbar is drawn over players
@@ -140,6 +140,25 @@ function ellipse(ctx: CanvasRenderingContext2D, x: number, y: number, rx: number
   ctx.beginPath(); ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2); ctx.fillStyle = color; ctx.fill();
 }
 
+/** The ball waits for a throw-in: the taker holds it above his head. */
+const inHands = (s: State) => restartWaits(s) && s.set!.type === 'throw';
+
+/** Both arms from the shoulders: up round the head to the ball, or after the throw flung where he faces. */
+function throwArms(ctx: CanvasRenderingContext2D, x: number, y: number, fx: number, fy: number, thrown: boolean) {
+  ctx.strokeStyle = SKIN; ctx.lineWidth = 0.14 * M; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  for (const side of [-1, 1]) {
+    ctx.beginPath();
+    ctx.moveTo(x + side * 0.45 * M, y - 1.42 * M);
+    if (thrown) ctx.lineTo(x + side * 0.42 * M + fx * 0.7 * M, y - 2.25 * M + fy * 0.45 * M);
+    else {
+      ctx.lineTo(x + side * 0.6 * M, y - 2.0 * M);
+      ctx.lineTo(x + side * 0.36 * M, y - 2.66 * M);
+    }
+    ctx.stroke();
+  }
+  ctx.lineCap = 'butt'; ctx.lineJoin = 'miter';
+}
+
 function player(ctx: CanvasRenderingContext2D, s: State, info: MatchInfo, view: View, p: Player, t: number, i: number) {
   const kit = info.kits[t], shirt = i === 0 ? info.keepers[t] : kit.shirt;
   ellipse(ctx, p.x + 0.15 * M, p.y, 0.5 * M, 0.22 * M, 'rgba(0,0,0,0.3)');
@@ -159,16 +178,22 @@ function player(ctx: CanvasRenderingContext2D, s: State, info: MatchInfo, view: 
   ctx.lineCap = 'butt';
   ctx.fillStyle = kit.shorts;
   ctx.fillRect(p.x - 0.28 * M, p.y - 1.05 * M - bob, 0.56 * M, 0.32 * M);
-  shirtBody(ctx, p.x, p.y - 1.74 * M - bob, shirt, swing);
+  const taker = s.set?.type === 'throw' && s.set.team === t && s.set.idx === i;
+  const holds = taker && inHands(s), thrown = taker && !holds && p.cool > 0; // a short follow-through
+  const arms = () => throwArms(ctx, p.x, p.y - bob, fx, fy, thrown);
+  if (holds || (thrown && fy <= 0)) arms(); // behind the shirt and head
+  shirtBody(ctx, p.x, p.y - 1.74 * M - bob, shirt, holds || thrown ? null : swing);
   shirtNumber(ctx, p.n + 1, p.x, p.y - 1.33 * M - bob, shirt);
   if (p.yel) { ctx.fillStyle = '#facc15'; ctx.fillRect(p.x + 0.2 * M, p.y - 1.6 * M - bob, 0.14 * M, 0.2 * M); }
   head(ctx, p.x + fx * 0.08 * M, p.y - 2.0 * M + fy * 0.05 * M - bob, fx, fy, p.n * 7 + t * 5, 0.11 * M);
+  if (thrown && fy > 0) arms();
   const human = view.humans[t];
   if (human && i === s.controlled[t]) {
+    const top = p.y - (holds ? 0.7 * M : 0); // clear of the ball in his hands
     ctx.beginPath();
-    ctx.moveTo(p.x, p.y - 2.45 * M);
-    ctx.lineTo(p.x - 0.3 * M, p.y - 2.95 * M);
-    ctx.lineTo(p.x + 0.3 * M, p.y - 2.95 * M);
+    ctx.moveTo(p.x, top - 2.45 * M);
+    ctx.lineTo(p.x - 0.3 * M, top - 2.95 * M);
+    ctx.lineTo(p.x + 0.3 * M, top - 2.95 * M);
     ctx.closePath();
     ctx.fillStyle = MARK[human - 1]; ctx.fill();
     ctx.lineWidth = 0.06 * M; ctx.strokeStyle = '#000'; ctx.stroke();
@@ -179,10 +204,10 @@ function player(ctx: CanvasRenderingContext2D, s: State, info: MatchInfo, view: 
 // V-neck, shoulders, short sleeves, straight body down to the shorts.
 const SHIRT: [number, number][] = [[-0.13, 0], [0, 0.1], [0.13, 0], [0.34, 0.05], [0.56, 0.26], [0.44, 0.4], [0.31, 0.3], [0.3, 0.72], [-0.3, 0.72], [-0.31, 0.3], [-0.44, 0.4], [-0.56, 0.26], [-0.34, 0.05]];
 
-/** Arms swinging against the legs, then the shirt over them. */
-function shirtBody(ctx: CanvasRenderingContext2D, x: number, y: number, shirt: string, swing: number) {
+/** Arms swinging against the legs (null: drawn elsewhere), then the shirt over them. */
+function shirtBody(ctx: CanvasRenderingContext2D, x: number, y: number, shirt: string, swing: number | null) {
   ctx.strokeStyle = '#e8b98a'; ctx.lineWidth = 0.13 * M; ctx.lineCap = 'round';
-  for (const side of [-1, 1]) line(ctx, x + side * 0.47 * M, y + 0.36 * M, x + side * 0.52 * M, y + (0.66 + side * swing * 0.06) * M);
+  if (swing !== null) for (const side of [-1, 1]) line(ctx, x + side * 0.47 * M, y + 0.36 * M, x + side * 0.52 * M, y + (0.66 + side * swing * 0.06) * M);
   ctx.lineCap = 'butt';
   ctx.beginPath();
   SHIRT.forEach(([dx, dy], k) => (k ? ctx.lineTo : ctx.moveTo).call(ctx, x + dx * M, y + dy * M));
@@ -280,7 +305,7 @@ function lying(ctx: CanvasRenderingContext2D, p: Player, shirt: string, shorts: 
 /** A classic black-and-white ball (centre pentagon, five patches at the rim) that turns as it rolls. */
 function ball(ctx: CanvasRenderingContext2D, s: State) {
   const b = s.ball, r = 0.28 * M * (1 + b.z / (8 * M)), x = b.x, y = b.y - b.z - 0.22 * M;
-  ellipse(ctx, b.x + b.z * 0.3, b.y, 0.26 * M, 0.13 * M, 'rgba(0,0,0,0.35)');
+  if (!inHands(s)) ellipse(ctx, b.x + b.z * 0.3, b.y, 0.26 * M, 0.13 * M, 'rgba(0,0,0,0.35)'); // held: the thrower's shadow is enough
   ctx.save();
   ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
   ctx.fillStyle = '#fff'; ctx.fill();
@@ -380,7 +405,7 @@ function hud(ctx: CanvasRenderingContext2D, s: State, info: MatchInfo, cw: numbe
   if (s.phase === 'half') stats(ctx, s, info, cw, ch, u);
   const me = view.me, hold = s.hold[me];
   if (hold > 0 && s.ownerTeam === me && s.ownerIdx === s.controlled[me]) {
-    const bw = u * 6, f = Math.min(hold, 40) / 40, shot = hold >= 9 || !!s.pk;
+    const bw = u * 6, f = Math.min(hold, 40) / 40, shot = !inHands(s) && (hold >= 9 || !!s.pk);
     ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(cw / 2 - bw / 2, ch - u * 1.6, bw, u * 0.5);
     ctx.fillStyle = shot ? '#ef4444' : '#22c55e'; ctx.fillRect(cw / 2 - bw / 2, ch - u * 1.6, bw * f, u * 0.5);
     text(ctx, shot ? t('strzał') : t('podanie'), cw / 2, ch - u * 2.1, u * 0.55);

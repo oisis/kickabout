@@ -147,6 +147,8 @@ const LINE_WIDTH = M / 4; // this close to the goal line a man stands on it
 const KEEPER_LINE = 120; // a ball the keeper plays stays at least this far inside a goal line
 /** Opponents' distance from the ball at a restart (Laws 13-15, 17: a corner counts from the 1 m arc). */
 const KEEP_AWAY = { free: CIRCLE_R, corner: CIRCLE_R + M, throw: 2 * M, penalty: CIRCLE_R };
+/** A throw-in: the ball leaves the hands at HAND_Z and lands at most THROW_REACH away, THROW_MAX with a long press. */
+const HAND_Z = 2500, THROW_REACH = 20 * M, THROW_MAX = 28 * M, THROW_SPACE = 12 * M, CHEST = 1800;
 const LINE_AIM = 125; // smallest part (‰) of a kick from a boundary line that points away from it, into the pitch
 const AFTERTOUCH_TICKS = 24, CURVE = 22, LIFT = 3; // 0.4 s window; sideways bend ‰ of speed per tick; lift/dip per tick
 
@@ -392,11 +394,15 @@ function startRestart(s: State, type: RestartType | 'kickoff', team: number, idx
   standAtBall(s);
 }
 
-/** The taker turns round the still ball, behind it as he faces (outside the line at a throw-in or corner). */
+/**
+ * The taker turns round the still ball, behind it as he faces (outside the line at a corner).
+ * At a throw-in he stands on the line and holds it above his head (Law 15).
+ */
 function standAtBall(s: State) {
   const r = s.set!, p = s.teams[r.team][r.idx];
-  Object.assign(p, { x: r.x - div(p.fx * 360, 1000), y: r.y - div(p.fy * 360, 1000), vx: 0, vy: 0, ax: 0, ay: 0 });
-  Object.assign(s.ball, { x: r.x, y: r.y, z: 0, vx: 0, vy: 0, vz: 0 });
+  const hands = r.type === 'throw', back = hands ? 0 : 360;
+  Object.assign(p, { x: r.x - div(p.fx * back, 1000), y: r.y - div(p.fy * back, 1000), vx: 0, vy: 0, ax: 0, ay: 0 });
+  Object.assign(s.ball, { x: r.x, y: r.y, z: hands ? HAND_Z : 0, vx: 0, vy: 0, vz: 0 });
 }
 
 /** One axis of a velocity or direction from a spot at `at`: on the line 0 or `max`, at least `min` into the pitch. */
@@ -714,9 +720,7 @@ function control(s: State, t: number, p: Player, inp: number) {
     }
   } else {
     if (prev & KICK && own && s.hold[t]) {
-      // A penalty is always a shot, a throw-in always a pass.
-      const hold = penalty ? Math.max(s.hold[t], PASS_MAX_HOLD) : taking && s.set!.type === 'throw' ? 0 : s.hold[t];
-      kick(s, t, p, hold);
+      kick(s, t, p, penalty ? Math.max(s.hold[t], PASS_MAX_HOLD) : s.hold[t]); // a penalty is always a shot
     }
     s.hold[t] = 0;
   }
@@ -745,16 +749,30 @@ function goalAim(s: State, t: number, p: Player, from: { x: number; y: number },
   return [W / 2 + side * div(GOAL_HALF * (s.pk ? 6 : 7), 10) + rnd(s, spread + 1) - div(spread, 2), gy];
 }
 
+/**
+ * Speed and lift of a throw meant to land `aim` away (null: nobody to aim at, into space).
+ * Holding the button longer reaches further.
+ */
+function throwArc(aim: number | null, hold: number): [number, number] {
+  const extra = div(clamp(hold - PASS_MAX_HOLD, 0, 31) * (THROW_MAX - THROW_REACH), 31);
+  const d = Math.min(aim ?? THROW_SPACE + 2 * extra, THROW_REACH + extra);
+  const vz = 30 + div(d * 45, THROW_REACH), v = 2 * vz + GRAVITY;
+  const ticks = div(v + isqrt(v * v + 8 * GRAVITY * HAND_Z), 2 * GRAVITY); // in the air
+  return [div(d, ticks) + (ticks >> 1), vz]; // the half makes up for the drag in freeBall
+}
+
 function kick(s: State, t: number, p: Player, hold: number) {
   const b = s.ball;
   let dx = p.fx, dy = p.fy, speed: number, vz = 0;
-  if (hold < PASS_MAX_HOLD) {
+  const thrown = restartWaits(s) && s.set!.type === 'throw'; // by hand, never a shot
+  if (thrown || hold < PASS_MAX_HOLD) {
     const q = passTarget(s, t, p);
     if (q) {
       const e = (9 - p.pa) * 90;
       dx = q.x + q.ax * 20 - b.x + rnd(s, 2 * e + 1) - e; dy = q.y + q.ay * 20 - b.y + rnd(s, 2 * e + 1) - e;
       speed = clamp(div(isqrt(dx * dx + dy * dy) * 16, 1000) + 60, 160, 430);
     } else speed = 280;
+    if (thrown) [speed, vz] = throwArc(q ? isqrt(dx * dx + dy * dy) : null, hold);
   } else {
     const h = Math.min(hold, 40);
     speed = 320 + (h - PASS_MAX_HOLD) * 7 + p.sh * 5;
@@ -767,7 +785,7 @@ function kick(s: State, t: number, p: Player, hold: number) {
   const len = isqrt(dx * dx + dy * dy) || 1;
   b.vx = div(dx * speed, len); b.vy = div(dy * speed, len); b.vz = vz;
   s.ownerTeam = s.ownerIdx = -1; s.lastTouch = t; s.lastIdx = s.teams[t].indexOf(p); p.cool = 14;
-  s.after = { team: t, ticks: AFTERTOUCH_TICKS };
+  s.after = thrown ? null : { team: t, ticks: AFTERTOUCH_TICKS };
   if (s.pk) { s.pk.kicked = 1; s.pk.dive = rnd(s, 3) - 1; s.penaltyKick = { team: t, idx: s.lastIdx }; }
 }
 
@@ -1013,6 +1031,8 @@ function header(s: State) {
     }
   }
   if (bt < 0) return;
+  // His own side takes a throw-in down instead of heading it, often straight back into touch.
+  if (s.set?.type === 'throw' && s.set.team === bt) { if (b.z < CHEST) give(s, bt, bi); return; }
   const p = s.teams[bt][bi];
   let dx = bi === s.controlled[bt] ? p.fx : 0, dy = bi === s.controlled[bt] ? p.fy : atk(s, bt) * 1000;
   const aim = goalAim(s, bt, { ...p, fx: dx || 0, fy: dy }, b, p.he);
@@ -1048,7 +1068,8 @@ function rules(s: State) {
   if (b.x < 0 || b.x > W) return out(s, 1 - s.lastTouch, 'throw', clamp(b.x, 0, W), clamp(b.y, 0, H), 'throw');
   if (b.y >= 0 && b.y <= H) return;
   const end = b.y < 0 ? (s.sides[0] === -1 ? 1 : 0) : s.sides[0] === -1 ? 0 : 1; // team defending this end
-  if (Math.abs(b.x - W / 2) < GOAL_HALF && b.z < CROSSBAR) {
+  // Law 15: no goal straight from a throw-in (s.set lasts until another player touches the ball): goal kick or corner.
+  if (Math.abs(b.x - W / 2) < GOAL_HALF && b.z < CROSSBAR && s.set?.type !== 'throw') {
     // In off the keeper it is still the shooter's goal.
     const shot = s.lastTouch === end && !s.lastIdx ? (s.penaltyKick ?? s.shot) : null;
     const by = shot && shot.team !== end ? shot : { team: s.lastTouch, idx: s.lastIdx };

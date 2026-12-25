@@ -307,18 +307,89 @@ test('a button held since before the whistle does not kick; a fresh press does, 
   assert.equal(s.ownerTeam, -1, 'kicked');
 });
 
-test('a long press at a throw-in is still a pass', () => {
-  const s = whistled(1);
-  run(s, s.kickoffTeam, KICK, 5);
-  run(s, s.kickoffTeam, 0, 1);
-  Object.assign(s.ball, { x: W - 100, y: 50 * M, z: 0, vx: 150, vy: 0, vz: 0 });
-  s.ownerTeam = s.ownerIdx = -1; s.lastTouch = 0;
-  step(s, [0, 0]);
-  assert.equal(s.restart?.type, 'throw');
-  while (s.phase !== 'play') step(s, [0, 0]);
-  run(s, 1, KICK, 40);
-  run(s, 1, 0, 1);
-  assert.deepEqual([s.ownerTeam, s.ball.vz, s.ball.z], [-1, 0, 0]);
+/** A throw-in just whistled: team 1 (it attacks y = H) takes it on the spot (x, y). */
+function thrownIn(x: number, y: number, seed = 9): State {
+  const s = newMatch(seed, setup());
+  s.phase = 'out'; s.timer = 61; s.restart = { type: 'throw', team: 1, idx: 9, x, y };
+  while ((s.phase as State['phase']) !== 'play') step(s, [0, 0]);
+  return s;
+}
+
+/** Metres from the spot to where the thrown ball first lands (or crosses a line), with nobody there to take it. */
+function landing(thrown: State, x: number, y: number): number {
+  const s = structuredClone(thrown);
+  s.teams.flat().forEach((p, i) => { if (i !== 11 + 9) p.off = 1; });
+  for (let f = 0; f < 200 && s.ball.z > 0 && s.phase === 'play'; f++) step(s, [0, 0]);
+  assert.ok(s.ball.z === 0 || s.phase !== 'play', 'landed');
+  return Math.hypot(s.ball.x - x, s.ball.y - y) / M;
+}
+
+test('a throw-in is held above the head, flies from there and is shorter than 30 m', (t) => {
+  const reach: Record<string, number[]> = {};
+  for (const x of [0, W]) {
+    for (const y of [M, 20 * M, H / 2, H - M]) {
+      for (const how of ['short', 'long', 'cpu', 'auto']) {
+        for (const stick of STICKS.slice(1)) {
+          const s = thrownIn(x, y), where = `${how} ${x},${y} stick ${stick}`;
+          const press = how === 'long' ? 40 : 3;
+          let f = 0;
+          for (; f < 600 && s.ownerTeam === 1; f++) {
+            assert.deepEqual([s.phase, s.ball.x, s.ball.y], ['play', x, y], `${where}: waiting`);
+            assert.ok(s.ball.z > 2000, `${where}: in his hands, at ${s.ball.z}`);
+            const word = how === 'cpu' ? cpuInput(s, 1) : how === 'auto' ? (f < 10 ? stick : 0) : stick | (f >= 10 && f < 10 + press ? KICK : 0);
+            step(s, [0, word]);
+          }
+          assert.ok(s.ownerTeam < 0 && s.ball.z > 2000 && s.ball.z < 2700, `${where}: thrown from the hands, at ${s.ball.z}`);
+          assert.equal(s.stats.shots[1], 0, where);
+          const d = landing(s, x, y);
+          assert.ok(d <= (how === 'long' ? 30 : 21), `${where}: ${d.toFixed(1)} m`);
+          (reach[how] ??= []).push(d);
+        }
+      }
+    }
+  }
+  const mean = (a: number[]) => a.reduce((p, q) => p + q) / a.length;
+  t.diagnostic(Object.entries(reach).map(([k, v]) => `${k} ${mean(v).toFixed(1)} m (max ${Math.max(...v).toFixed(1)})`).join(', '));
+  assert.ok(mean(reach.long) > mean(reach.short) + 4, 'a longer press throws further');
+});
+
+test('no goal straight from a throw-in: a goal kick at the far end, a corner at his own; after a touch it counts', () => {
+  for (const [line, vy, type] of [[H, 200, 'goalkick'], [0, -200, 'corner']] as const) {
+    for (const toucher of [null, 0, 1]) {
+      const s = thrownIn(0, H / 2);
+      run(s, 1, KICK, 3);
+      run(s, 1, 0, 1);
+      assert.equal(s.ownerTeam, -1, 'thrown');
+      s.teams[0][0].off = s.teams[1][0].off = 1; // keepers out of the way
+      if (toucher !== null) {
+        const p = s.teams[toucher][5];
+        Object.assign(s.ball, { x: W / 4, y: H / 2, z: 0, vx: 0, vy: 0, vz: 0 });
+        Object.assign(p, { x: W / 4, y: H / 2, cool: 0, down: 0 });
+        step(s, [0, 0]);
+        assert.deepEqual([s.ownerTeam, s.ownerIdx], [toucher, 5]);
+        s.ownerTeam = s.ownerIdx = -1; p.cool = 60;
+      }
+      Object.assign(s.ball, { x: W / 2, y: line - Math.sign(vy) * 100, z: 0, vx: 0, vy, vz: 0 });
+      step(s, [0, 0]);
+      const where = `line ${line} toucher ${toucher}`;
+      if (toucher === null) assert.deepEqual([s.phase, s.restart?.type, s.restart?.team, s.score], ['out', type, 0, [0, 0]], where);
+      else assert.deepEqual([s.phase, s.score[0] + s.score[1]], ['goal', 1], where);
+    }
+  }
+});
+
+test('at a throw-in a team-mate takes the ball down instead of heading it back into touch; an opponent may head it', () => {
+  for (const team of [1, 0]) {
+    const s = thrownIn(0, H / 2);
+    run(s, 1, KICK, 3);
+    run(s, 1, 0, 1);
+    s.teams.flat().forEach((p, i) => { if (i !== 11 + 9) p.off = 1; });
+    const p = s.teams[team][5];
+    Object.assign(s.ball, { x: W / 4, y: H / 2, z: 1500, vx: 150, vy: 0, vz: 0 });
+    Object.assign(p, { off: 0, x: W / 4 + 150, y: H / 2, cool: 0, down: 0 });
+    step(s, [0, 0]);
+    assert.deepEqual([s.lastTouch, s.lastIdx, s.ownerTeam], [team, 5, team === 1 ? 1 : -1]);
+  }
 });
 
 test('a throw-in or corner cannot be sent off the pitch over the line it was taken from', () => {
