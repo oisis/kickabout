@@ -720,6 +720,17 @@ test('after the kick the taker stays off the ball and the others run in', () => 
   }
 });
 
+test('a keeper does not throw to a mate beside him who is running back towards their goal', () => {
+  const s = newMatch(1, setup()), k = s.teams[0][0], mate = s.teams[0][3];
+  s.phase = 'play'; s.teams.flat().forEach((p) => Object.assign(p, { x: 2 * M, y: 10 * M }));
+  Object.assign(k, { x: W / 2, y: H - M });
+  s.ownerTeam = 0; s.ownerIdx = 0; s.lastTouch = 0; s.lastIdx = 0; s.keeperHold = 55;
+  Object.assign(mate, { x: W / 2 + 8 * M, y: H - M - 200, ax: 0, ay: 110 });
+  step(s, [0, 0]);
+  assert.equal(s.ownerTeam, -1, 'released');
+  assert.ok(s.ball.vy < 0, `towards his own net: ${s.ball.vy}`);
+});
+
 test('shoot-out: the kick goes forward, the keeper is on his line and the others stay in the middle', () => {
   for (let seed = 1; seed <= 100; seed++) {
     const s = newMatch(seed, setup({ penalties: true }));

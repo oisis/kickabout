@@ -861,7 +861,7 @@ function keeper(s: State, t: number) {
       const opp = s.teams[1 - t].filter((o) => !o.off);
       let best: Player | null = null;
       for (const q of s.teams[t].slice(1)) {
-        if (q.off || q.down || (q.y - k.y) * a < 0 || dist2(q, k.x, k.y) > 35 * M * 35 * M || dist2(q, k.x, k.y) < 6 * M * 6 * M) continue; // never back towards his goal
+        if (q.off || q.down || (q.y + q.ay * 20 - k.y) * a < 0 || dist2(q, k.x, k.y) > 35 * M * 35 * M || dist2(q, k.x, k.y) < 6 * M * 6 * M) continue; // never back towards his goal
         if (opp.some((o) => dist2(o, q.x, q.y) < 7 * M * 7 * M)) continue;
         if (!best || (q.y - best.y) * a > 0) best = q;
       }
