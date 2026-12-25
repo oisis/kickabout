@@ -94,6 +94,8 @@ export interface State {
   timer: number;
   kickoffTeam: number;
   restart: { type: RestartType; team: number; idx: number; x: number; y: number } | null;
+  /** The last kick-off or restart: waiting for its kick (`wait` frames so far), then `taken` until another player touches the ball. */
+  set?: { type: RestartType | 'kickoff'; team: number; idx: number; x: number; y: number; wait: number; taken: number } | null;
   /** Penalty in progress; `dive` is the side the keeper guesses at the kick (-1, 0, 1); `wait` frames before it. */
   pk: { team: number; idx: number; kicked: number; t: number; dive: number; wait: number } | null;
   so: { goals: number[]; taken: number[]; turn: number; next: number[] } | null; // shootout
@@ -134,6 +136,8 @@ const dist2 = (p: { x: number; y: number }, x: number, y: number) => (p.x - x) *
 export const atk = (s: State, t: number) => s.sides[t];
 export const ownGoalY = (s: State, t: number) => (s.sides[t] === -1 ? H : 0);
 const GRAVITY = 3, REACH = 520, PASS_MAX_HOLD = 9, STRIKER = 10;
+const RESTART_WAIT = 5 * TICK_HZ;
+const LINE_AIM = 125; // smallest part (‰) of a kick from a boundary line that points away from it, into the pitch
 const AFTERTOUCH_TICKS = 24, CURVE = 22, LIFT = 3; // 0.4 s window; sideways bend ‰ of speed per tick; lift/dip per tick
 
 function rnd(s: State, n: number): number {
@@ -241,6 +245,11 @@ function say(s: State, text: EventCode) {
 
 const active = (p: Player) => !p.off;
 
+/** A restart is live but not kicked yet: the ball lies still and the clock stands. */
+export const restartWaits = (s: State) => !!s.set && !s.set.taken;
+/** The taker may not play the ball again until another player has touched it. */
+const barred = (s: State, t: number, i: number) => !!s.set?.taken && s.set.team === t && s.set.idx === i;
+
 function home(s: State, t: number, i: number): [number, number] {
   const [fx, fd] = s.tactics[t][s.tactic[t]][i];
   const b = s.ball, a = atk(s, t), goalY = ownGoalY(s, t);
@@ -275,6 +284,58 @@ function placeBall(s: State, x: number, y: number) {
   Object.assign(s.ball, { x, y, z: 0, vx: 0, vy: 0, vz: 0 });
   s.ownerTeam = s.ownerIdx = -1;
   s.after = null;
+  s.set = null;
+}
+
+/** The whistle: the ball lies on the spot and the taker stands at it until he kicks. */
+function startRestart(s: State, type: RestartType | 'kickoff', team: number, idx: number, x: number, y: number) {
+  s.phase = 'play';
+  give(s, team, idx);
+  s.set = { type, team, idx, x, y, wait: 0, taken: 0 };
+  standAtBall(s);
+}
+
+/** The taker turns round the still ball, behind it as he faces (outside the line at a throw-in or corner). */
+function standAtBall(s: State) {
+  const r = s.set!, p = s.teams[r.team][r.idx];
+  Object.assign(p, { x: r.x - div(p.fx * 360, 1000), y: r.y - div(p.fy * 360, 1000), vx: 0, vy: 0, ax: 0, ay: 0 });
+  Object.assign(s.ball, { x: r.x, y: r.y, z: 0, vx: 0, vy: 0, vz: 0 });
+}
+
+/** One axis of a velocity or direction from a spot at `at`: on the line 0 or `max`, at least `min` into the pitch. */
+const offLine = (v: number, at: number, max: number, min: number) => (at === 0 ? Math.max(v, min) : at === max ? Math.min(v, 0 - min) : v);
+
+/** A throw-in or corner aim turned into the pitch (×1000); from any other spot only the length changes. */
+function aimIn(r: { x: number; y: number }, dx: number, dy: number): [number, number] {
+  const min = div(isqrt(dx * dx + dy * dy) * LINE_AIM, 1000), x = offLine(dx, r.x, W, min), y = offLine(dy, r.y, H, min);
+  const d = isqrt(x * x + y * y) || 1;
+  return [div(x * 1000, d), div(y * 1000, d)];
+}
+
+/**
+ * Direction of a restart pass: to the free team-mate (no opponent within 4 m) closest to (x, y),
+ * failing that any team-mate in passing range, failing that towards the middle of the pitch.
+ */
+export function restartAim(s: State, t: number, p: Player, x: number, y: number): [number, number] {
+  let best: Player | null = null, bd = Infinity, free = false;
+  for (const q of s.teams[t]) {
+    const d = dist2(q, p.x, p.y);
+    if (q === p || q.off || d < 4 * M * 4 * M || d > 40 * M * 40 * M) continue;
+    const open = !s.teams[1 - t].some((o) => !o.off && dist2(o, q.x, q.y) < 4 * M * 4 * M), far = dist2(q, x, y);
+    if ((open && !free) || (open === free && far < bd)) { best = q; bd = far; free = open; }
+  }
+  return best ? [best.x - p.x, best.y - p.y] : [W / 2 - p.x, H / 2 - p.y || atk(s, t) * M];
+}
+
+/** Nobody kicked in time: the taker passes by himself (a keeper releases on his own, a penalty is shot). */
+function awaitKick(s: State) {
+  const r = s.set!;
+  if (s.ownerTeam >= 0 && ++r.wait > RESTART_WAIT && r.idx && r.type !== 'penalty') {
+    const p = s.teams[r.team][r.idx], [dx, dy] = restartAim(s, r.team, p, p.x, p.y), d = isqrt(dx * dx + dy * dy) || 1;
+    p.fx = div(dx * 1000, d); p.fy = div(dy * 1000, d);
+    kick(s, r.team, p, 0);
+  }
+  if (s.ownerTeam < 0) r.taken = 1;
 }
 
 function kickoff(s: State, team: number) {
@@ -348,23 +409,20 @@ function deadBall(s: State) {
   }
   switch (s.phase) {
     case 'kickoff':
-      s.phase = 'play';
-      give(s, s.kickoffTeam, s.controlled[s.kickoffTeam]);
+      startRestart(s, 'kickoff', s.kickoffTeam, s.controlled[s.kickoffTeam], W / 2, H / 2);
       break;
     case 'out': {
       const r = s.restart!;
       const p = s.teams[r.team][r.idx];
       const gx = W / 2, gy = r.type === 'penalty' ? ownGoalY(s, 1 - r.team) : H / 2;
       const dx = gx - r.x, dy = gy - r.y, d = isqrt(dx * dx + dy * dy) || 1;
-      // The taker stands just behind the spot but never beyond the lines: from there the ball at
-      // his feet would be out again at once (throw-ins used to bounce between the teams forever).
-      Object.assign(p, { x: clamp(r.x - div(dx * 360, d), 0, W), y: clamp(r.y - div(dy * 360, d), 0, H), vx: 0, vy: 0, ax: 0, ay: 0, fx: div(dx * 1000, d), fy: div(dy * 1000, d) });
+      Object.assign(p, { down: 0, fx: div(dx * 1000, d), fy: div(dy * 1000, d) }); // a fouled player takes it on his feet
       if (r.type === 'penalty') {
         s.pk = { team: r.team, idx: r.idx, kicked: 0, t: 0, dive: 0, wait: 0 };
         Object.assign(s.teams[1 - r.team][0], { x: W / 2, y: ownGoalY(s, 1 - r.team), vx: 0, vy: 0 });
       }
-      s.restart = null; s.phase = 'play';
-      give(s, r.team, r.idx);
+      s.restart = null;
+      startRestart(s, r.type, r.team, r.idx, r.x, r.y);
       break;
     }
     case 'goal':
@@ -382,6 +440,10 @@ function deadBall(s: State) {
 }
 
 function pickControlled(s: State, t: number) {
+  if (restartWaits(s) && s.set!.team === t && s.set!.idx) {
+    s.controlled[t] = s.set!.idx;
+    return;
+  }
   if (s.pk) {
     s.controlled[t] = s.pk.team === t ? s.pk.idx : s.controlled[t];
     return;
@@ -393,19 +455,20 @@ function pickControlled(s: State, t: number) {
   const cur = s.teams[t][s.controlled[t]];
   if (cur.slide > 0 && !cur.off) return;
   const b = s.ball, px = b.x + b.vx * 8, py = b.y + b.vy * 8;
-  let best = s.controlled[t], bd = cur.off ? Infinity : dist2(cur, px, py);
+  const out = cur.off || barred(s, t, s.controlled[t]);
+  let best = s.controlled[t], bd = out ? Infinity : dist2(cur, px, py);
   for (let i = 1; i < 11; i++) {
     const p = s.teams[t][i], d = dist2(p, px, py);
-    if (active(p) && !p.down && d < bd) { bd = d; best = i; }
+    if (active(p) && !p.down && !barred(s, t, i) && d < bd) { bd = d; best = i; }
   }
-  if (cur.off || cur.down || isqrt(bd) + 3 * M < isqrt(dist2(cur, px, py))) s.controlled[t] = best;
+  if (out || cur.down || isqrt(bd) + 3 * M < isqrt(dist2(cur, px, py))) s.controlled[t] = best;
 }
 
 function nearestOutfield(s: State, t: number, x: number, y: number, skip: number): number {
   let best = -1, bd = Infinity;
   for (let i = 1; i < 11; i++) {
     const p = s.teams[t][i], d = dist2(p, x, y);
-    if (i !== skip && active(p) && d < bd) { bd = d; best = i; }
+    if (i !== skip && active(p) && !barred(s, t, i) && d < bd) { bd = d; best = i; }
   }
   return best;
 }
@@ -416,13 +479,15 @@ function live(s: State, inputs: readonly number[]) {
   pickControlled(s, 1);
   for (let t = 0; t < 2; t++) {
     // Without the ball, the second-nearest player presses too.
-    const helper = s.ownerTeam === t || s.pk ? -1 : nearestOutfield(s, t, b.x, b.y, s.controlled[t]);
+    const helper = s.ownerTeam === t || s.pk || restartWaits(s) ? -1 : nearestOutfield(s, t, b.x, b.y, s.controlled[t]);
     s.teams[t].forEach((p, i) => {
       if (p.off) return;
       if (p.cool > 0) p.cool--;
       // During a penalty only the taker and the defending keeper move (in a shootout, until it is resolved).
       const pkActor = s.pk && ((t === s.pk.team && i === s.pk.idx) || (i === 0 && t !== s.pk.team));
-      const frozen = s.pk && !pkActor && (!s.pk.kicked || s.period === 4);
+      // At a kick-off everybody but the taker stands, in his own half.
+      const atKickoff = restartWaits(s) && s.set!.type === 'kickoff' && !(t === s.set!.team && i === s.set!.idx);
+      const frozen = atKickoff || (s.pk && !pkActor && (!s.pk.kicked || s.period === 4));
       if (p.slide > 0) {
         if (--p.slide === 0) { p.down = 24; p.fell = 0; p.vx = p.vy = 0; }
       } else if (p.down > 0) {
@@ -435,15 +500,18 @@ function live(s: State, inputs: readonly number[]) {
       else { const [x, y] = home(s, t, i); steer(p, x, y, div(runSpeed(s, p) * 85, 100)); }
     });
   }
+  if (restartWaits(s)) awaitKick(s);
   movePlayers(s);
-  if (s.ownerTeam >= 0) dribble(s);
+  if (restartWaits(s)) standAtBall(s);
+  else if (s.ownerTeam >= 0) dribble(s);
   else { aftertouch(s, inputs); freeBall(s); }
   contest(s);
+  if (s.set?.taken && (s.lastTouch !== s.set.team || s.lastIdx !== s.set.idx)) s.set = null; // touched by another player
   if (s.ownerTeam >= 0) s.stats.poss[s.ownerTeam]++;
   if (s.pk && s.pk.kicked) s.pk.t++;
   else if (s.pk && s.phase === 'play' && ++s.pk.wait > 600 && s.ownerTeam === s.pk.team) kick(s, s.pk.team, s.teams[s.pk.team][s.pk.idx], 20); // nobody shoots in 10 s (a player left the phone): he shoots himself
   rules(s);
-  if (s.phase !== 'play' || s.period === 4) return;
+  if (s.phase !== 'play' || s.period === 4 || restartWaits(s)) return;
   s.tick++;
   const r = s.regTicks, ends = [r >> 1, r, r + div(r, 6), r + div(r, 3)];
   if (s.tick >= ends[s.period]) endPeriod(s);
@@ -516,21 +584,26 @@ function control(s: State, t: number, p: Player, inp: number) {
   const prev = s.prevInput[t];
   const own = s.ownerTeam === t && s.ownerIdx === s.controlled[t];
   const [dx, dy] = dirVec(inp);
-  const locked = s.pk && !s.pk.kicked; // penalty taker only aims
+  const penalty = !!s.pk && !s.pk.kicked, taking = own && restartWaits(s);
+  const locked = penalty || taking; // the taker only aims
   if ((dx || dy) && !locked) {
     const v = own ? dribbleSpeed(s, p) : runSpeed(s, p);
     p.fx = dx; p.fy = dy; p.vx = div(dx * v, 1000); p.vy = div(dy * v, 1000);
   } else {
-    if (dx || dy) { p.fx = dx; p.fy = dy; }
+    if (dx || dy) [p.fx, p.fy] = taking ? aimIn(s.set!, dx, dy) : [dx, dy];
     p.vx = p.vy = 0;
   }
   if (inp & KICK) {
-    s.hold[t]++;
-    if (!(prev & KICK) && !own && s.ownerTeam !== t && !s.pk) {
+    if (!locked || !(prev & KICK) || s.hold[t]) s.hold[t]++; // a button held since before the whistle does not kick
+    if (!(prev & KICK) && !own && s.ownerTeam !== t && !s.pk && !restartWaits(s)) {
       p.slide = 18; p.vx = div(p.fx * 190, 1000); p.vy = div(p.fy * 190, 1000);
     }
   } else {
-    if (prev & KICK && own) kick(s, t, p, locked ? Math.max(s.hold[t], PASS_MAX_HOLD) : s.hold[t]);
+    if (prev & KICK && own && s.hold[t]) {
+      // A penalty is always a shot, a throw-in always a pass.
+      const hold = penalty ? Math.max(s.hold[t], PASS_MAX_HOLD) : taking && s.set!.type === 'throw' ? 0 : s.hold[t];
+      kick(s, t, p, hold);
+    }
     s.hold[t] = 0;
   }
 }
@@ -575,6 +648,7 @@ function kick(s: State, t: number, p: Player, hold: number) {
     const aim = goalAim(s, t, p, b, p.sh);
     if (aim) { dx = aim[0] - b.x; dy = aim[1] - b.y; s.stats.shots[t]++; }
   }
+  if (restartWaits(s)) [dx, dy] = aimIn(s.set!, dx, dy); // also after a pass has led its man or gone astray
   const len = isqrt(dx * dx + dy * dy) || 1;
   b.vx = div(dx * speed, len); b.vy = div(dy * speed, len); b.vz = vz;
   s.ownerTeam = s.ownerIdx = -1; s.lastTouch = t; s.lastIdx = s.teams[t].indexOf(p); p.cool = 14;
@@ -600,6 +674,7 @@ function aftertouch(s: State, inputs: readonly number[]) {
     const nvx = b.vx + div(-b.vy * k, 1000), nvy = b.vy + div(b.vx * k, 1000);
     const nl = isqrt(nvx * nvx + nvy * nvy) || 1;
     b.vx = div(nvx * speed, nl); b.vy = div(nvy * speed, nl);
+    if (s.set) { b.vx = offLine(b.vx, s.set.x, W, 0); b.vy = offLine(b.vy, s.set.y, H, 0); } // nor bent back over that line
   }
   if (along < -500 && b.vz >= -GRAVITY) b.vz += LIFT; // pull back: lift
   if (along > 500 && b.z > 0) b.vz -= LIFT; // push forward: dip
@@ -686,7 +761,7 @@ function keeper(s: State, t: number) {
 
 function keeperSave(s: State, t: number) {
   const k = s.teams[t][0], b = s.ball, gy = ownGoalY(s, t);
-  if (k.off || s.ownerTeam === t || k.down) return;
+  if (k.off || s.ownerTeam === t || k.down || barred(s, t, 0)) return;
   // Even a keeper who is still recovering blocks a ball struck straight at his body: it bounces off.
   if (k.cool && s.ownerTeam < 0 && b.z < 2 * M && dist2(k, b.x, b.y) < 380 * 380 && Math.abs(b.vy) > 120) {
     b.vy = atk(s, t) * Math.max(120, div(Math.abs(b.vy) * 3, 10)); b.vx = div(b.vx * 5, 10) + (b.x >= k.x ? 90 : -90); b.vz = 30; // away from goal
@@ -760,13 +835,14 @@ function foul(s: State, t: number, slider: Player, victim: Player) {
 function contest(s: State) {
   const b = s.ball;
   if (s.release) s.release--;
+  if (restartWaits(s)) return; // nobody tackles, wins or is fouled at a ball not yet kicked
   keeperSave(s, 0);
   keeperSave(s, 1);
   const keeperHasBall = s.ownerIdx === 0;
   for (let t = 0; t < 2 && s.phase === 'play'; t++) {
     for (let i = 1; i < 11; i++) {
       const p = s.teams[t][i];
-      if (!p.slide || p.off || s.ownerTeam === t || keeperHasBall) continue;
+      if (!p.slide || p.off || barred(s, t, i) || s.ownerTeam === t || keeperHasBall) continue;
       const nearBall = b.z < 600 && dist2(p, b.x, b.y) < 650 * 650;
       const o = s.ownerTeam >= 0 ? s.teams[s.ownerTeam][s.ownerIdx] : null;
       if (o && !nearBall && dist2(p, o.x, o.y) < 500 * 500) { foul(s, t, p, o); return; }
@@ -782,7 +858,7 @@ function contest(s: State) {
     const o = 1 - s.ownerTeam, owner = s.teams[s.ownerTeam][s.ownerIdx];
     for (let i = 1; i < 11; i++) {
       const q = s.teams[o][i];
-      if (q.off || q.down || q.slide || dist2(q, b.x, b.y) > 420 * 420 || rnd(s, 1000) >= 40 + q.ta * 4 - owner.co * 3) continue;
+      if (q.off || q.down || q.slide || barred(s, o, i) || dist2(q, b.x, b.y) > 420 * 420 || rnd(s, 1000) >= 40 + q.ta * 4 - owner.co * 3) continue;
       owner.cool = 25;
       give(s, o, i);
       break;
@@ -795,7 +871,7 @@ function contest(s: State) {
       for (let i = 1; i < 11; i++) {
         const p = s.teams[t][i], d = dist2(p, b.x, b.y);
         if (s.release && t !== s.lastTouch) continue; // the keeper's release: opponents must wait
-        if (active(p) && !p.down && !p.slide && !p.cool && d < bd) { bd = d; bt = t; bi = i; }
+        if (active(p) && !p.down && !p.slide && !p.cool && !barred(s, t, i) && d < bd) { bd = d; bt = t; bi = i; }
       }
     }
     if (bt >= 0) give(s, bt, bi);
@@ -809,7 +885,7 @@ function header(s: State) {
     if (s.release && t !== s.lastTouch) continue; // no heading the keeper's kick right off his boot
     for (let i = 1; i < 11; i++) {
       const p = s.teams[t][i], d = dist2(p, b.x, b.y);
-      if (active(p) && !p.down && !p.slide && !p.cool && d < bd) { bd = d; bt = t; bi = i; }
+      if (active(p) && !p.down && !p.slide && !p.cool && !barred(s, t, i) && d < bd) { bd = d; bt = t; bi = i; }
     }
   }
   if (bt < 0) return;
@@ -828,6 +904,7 @@ function out(s: State, team: number, type: RestartType, x: number, y: number, la
   if (idx < 0) idx = nearestOutfield(s, team, x, y, -1);
   const crossed = type === 'throw' || type === 'corner' || type === 'goalkick';
   s.phase = 'out'; s.timer = type === 'penalty' ? 90 : crossed ? 60 + OUT_ROLL : 60; s.restart = { type, team, idx, x, y };
+  for (const p of s.teams.flat()) p.slide = 0; // the whistle ends every slide
   if (crossed) { s.ownerTeam = s.ownerIdx = -1; s.after = null; } // ball rolls on over the line first (see deadBall)
   else placeBall(s, x, y);
   say(s, label);

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { newMatch, step, cmd, W, M, CMD_PAUSE, CMD_SUB, type State, type MatchSetup } from '../src/sim.ts';
+import { newMatch, step, cmd, W, H, M, KICK, UP, DOWN, LEFT, RIGHT, CMD_PAUSE, CMD_SUB, type State, type MatchSetup } from '../src/sim.ts';
 import { cpuInput } from '../src/ai.ts';
 import { TEAMS, teamSetup } from '../src/data.ts';
 
@@ -216,4 +216,145 @@ test('a shootout ends even if nobody presses anything (a penalty taker shoots by
     return;
   }
   assert.fail('no seed reached a shootout');
+});
+
+/** Steps with no input until the first kick-off is whistled. */
+function whistled(seed: number, o: Partial<MatchSetup> = {}, held = 0): State {
+  const s = newMatch(seed, setup(o));
+  const inputs = [0, 0];
+  inputs[s.kickoffTeam] = held;
+  while (s.phase !== 'play') step(s, inputs);
+  return s;
+}
+const run = (s: State, team: number, word: number, frames: number) => { for (let i = 0; i < frames; i++) step(s, team ? [0, word] : [word, 0]); };
+const atCentre = (s: State, why: string) => assert.deepEqual([s.ball.x, s.ball.y, s.ball.vx, s.ball.vy, s.tick], [W / 2, H / 2, 0, 0, 0], why);
+
+test('a kick-off taker who only runs cannot take the ball away', () => {
+  const sticks = [UP, DOWN, LEFT, RIGHT, UP | LEFT, UP | RIGHT, DOWN | LEFT, DOWN | RIGHT];
+  for (let seed = 1; seed <= 200; seed++) {
+    const s = whistled(seed), t = s.kickoffTeam;
+    run(s, t, sticks[seed % 8], 290);
+    atCentre(s, `seed ${seed}`);
+  }
+});
+
+test('at every restart the ball and clock stand until the kick, and the taker may not touch it again first', () => {
+  const seen = new Set<string>();
+  for (let seed = 1; seed <= 200; seed++) {
+    const s = newMatch(seed, setup());
+    let taker: { type: string; t: number; i: number; x: number; y: number; tick: number; kicked: boolean; cool: number } | null = null;
+    while (s.phase !== 'end') {
+      const before = s.phase, type = s.restart?.type ?? 'kickoff';
+      step(s, [cpuInput(s, 0), cpuInput(s, 1)]);
+      if ((before === 'kickoff' || before === 'out') && s.phase === 'play') {
+        taker = { type, t: s.ownerTeam, i: s.ownerIdx, x: s.ball.x, y: s.ball.y, tick: s.tick, kicked: false, cool: 0 };
+        continue;
+      }
+      if (!taker) continue;
+      const where: string = `seed ${seed} frame ${s.frame} ${taker.type}`, t: number = taker.t, i: number = taker.i, p: State['teams'][number][number] = s.teams[t][i];
+      if (s.phase !== 'play') { assert.ok(taker.kicked, `${where}: whistle before the kick`); taker = null; continue; }
+      const owns = s.ownerTeam === t && s.ownerIdx === i;
+      if (!taker.kicked) {
+        if (owns) assert.deepEqual([s.ball.x, s.ball.y, s.tick], [taker.x, taker.y, taker.tick], `${where}: the ball or the clock moved`);
+        else {
+          assert.ok(p.cool > 0, `${where}: lost without a kick`);
+          seen.add(taker.type);
+          if (s.lastTouch !== t || s.lastIdx !== i) taker = null; // another player got it in the same tick
+          else Object.assign(taker, { kicked: true, cool: p.cool });
+        }
+      } else if (s.lastTouch !== t || s.lastIdx !== i) taker = null; // another player: the taker is free again
+      else {
+        assert.ok(!owns && p.cool <= taker.cool, `${where}: second touch`);
+        taker.cool = p.cool;
+      }
+    }
+  }
+  assert.deepEqual([...seen].sort(), ['corner', 'free', 'goalkick', 'kickoff', 'penalty', 'throw']);
+});
+
+test('without any input the taker passes after 5 s and the match still ends', () => {
+  for (let seed = 1; seed <= 10; seed++) {
+    const s = whistled(seed, { minutes: 1 }), t = s.kickoffTeam;
+    run(s, 0, 0, 299);
+    atCentre(s, `seed ${seed}`);
+    let f = 0;
+    while (s.ownerTeam === t && s.lastIdx === s.controlled[t] && f++ < 5) step(s, [0, 0]);
+    const taker = s.lastIdx;
+    assert.ok(s.ownerTeam < 0, `seed ${seed}: passed`);
+    for (f = 0; f < 300 && s.lastIdx === taker; f++) step(s, [0, 0]);
+    assert.ok(s.lastTouch === t && s.lastIdx !== taker, `seed ${seed}: the pass reached a team-mate`);
+    for (f = 0; (s.phase as State['phase']) !== 'end' && f < 60_000; f++) step(s, [0, 0]);
+    assert.equal(s.phase, 'end', `seed ${seed}`);
+  }
+});
+
+test('a button held since before the whistle does not kick; a fresh press does, also for a substitute', () => {
+  const s = whistled(4, {}, KICK), t = s.kickoffTeam;
+  run(s, t, KICK, 40);
+  run(s, t, 0, 5);
+  atCentre(s, 'held through the whistle');
+
+  const slot = s.controlled[t], on = s.bench[t][0];
+  run(s, t, cmd(CMD_PAUSE), 1);
+  run(s, t, cmd(CMD_SUB, slot, on), 1);
+  run(s, t, cmd(CMD_PAUSE), 1);
+  run(s, t, 0, 1);
+  assert.equal(s.teams[t][slot].n, on);
+  assert.deepEqual([s.ownerTeam, s.ownerIdx], [t, slot]);
+  atCentre(s, 'substituted while waiting');
+  run(s, t, KICK, 5);
+  run(s, t, 0, 1);
+  assert.equal(s.ownerTeam, -1, 'kicked');
+});
+
+test('a long press at a throw-in is still a pass', () => {
+  const s = whistled(1);
+  run(s, s.kickoffTeam, KICK, 5);
+  run(s, s.kickoffTeam, 0, 1);
+  Object.assign(s.ball, { x: W - 100, y: 50 * M, z: 0, vx: 150, vy: 0, vz: 0 });
+  s.ownerTeam = s.ownerIdx = -1; s.lastTouch = 0;
+  step(s, [0, 0]);
+  assert.equal(s.restart?.type, 'throw');
+  while (s.phase !== 'play') step(s, [0, 0]);
+  run(s, 1, KICK, 40);
+  run(s, 1, 0, 1);
+  assert.deepEqual([s.ownerTeam, s.ball.vz, s.ball.z], [-1, 0, 0]);
+});
+
+test('a throw-in or corner cannot be sent off the pitch over the line it was taken from', () => {
+  const sticks = [UP, DOWN, LEFT, RIGHT, UP | LEFT, UP | RIGHT, DOWN | LEFT, DOWN | RIGHT];
+  // Ball about to cross: both touchlines, then all four corners (the defending team touched it last).
+  const exits = [
+    { x: 100, vx: -150, lastTouch: 0 }, { x: W - 100, vx: 150, lastTouch: 1 },
+    { x: M, y: 100, vy: -150, lastTouch: 1 }, { x: W - M, y: 100, vy: -150, lastTouch: 1 },
+    { x: M, y: H - 100, vy: 150, lastTouch: 0 }, { x: W - M, y: H - 100, vy: 150, lastTouch: 0 },
+  ];
+  const kickers: (number | 'cpu' | 'auto')[] = ['cpu', 'auto', ...sticks];
+  for (let seed = 1; seed <= 30; seed++) {
+    for (const { lastTouch, ...exit } of exits) {
+      const out = newMatch(seed, setup({ pitch: seed % 7 }));
+      out.phase = 'play'; out.lastTouch = lastTouch;
+      Object.assign(out.ball, { y: (5 + ((seed * 17) % 95)) * M, vx: 0, vy: 0, ...exit });
+      step(out, [0, 0]);
+      while (out.phase !== 'play') step(out, [0, 0]);
+      const t = out.ownerTeam, i = out.ownerIdx, spot = { ...out.ball };
+      for (const kicker of kickers) {
+        for (const press of typeof kicker === 'number' ? [3, 30] : [0]) {
+          const s = structuredClone(out);
+          for (let f = 0; f < 700; f++) {
+            const stick = typeof kicker === 'number' ? kicker : sticks[seed % 8];
+            // A human holds the stick through the kick and after it, which also bends the ball.
+            const word = kicker === 'cpu' ? cpuInput(s, t) : kicker === 'auto' ? (f < 10 ? stick : 0) : f < 60 ? stick | (f >= 10 && f < 10 + press ? KICK : 0) : 0;
+            step(s, t ? [0, word] : [word, 0]);
+            if (s.lastTouch !== t || s.lastIdx !== i) break; // another player touched it
+            const b = s.ball, where = `seed ${seed} spot ${spot.x},${spot.y} kicker ${kicker} press ${press} frame ${f}: ball ${b.x},${b.y}`;
+            if (spot.x === 0) assert.ok(b.x >= 0, where);
+            if (spot.x === W) assert.ok(b.x <= W, where);
+            if (spot.y === 0) assert.ok(b.y >= 0, where);
+            if (spot.y === H) assert.ok(b.y <= H, where);
+          }
+        }
+      }
+    }
+  }
 });

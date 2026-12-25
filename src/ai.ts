@@ -1,7 +1,7 @@
 // Computer opponent: produces the same input word a human would (controls plus
 // commands), so a remote player can replace it without touching the simulation.
 // Pure: reads state only; randomness comes from a hash of the frame number.
-import { type State, type Player, W, H, M, KICK, GOAL_HALF, BOX_DEPTH, BOX_HALF, CMD_SUB, atk, ownGoalY, isqrt, vecBits, minute, cmd, lineOf } from './sim.ts';
+import { type State, type Player, W, H, M, KICK, GOAL_HALF, BOX_DEPTH, BOX_HALF, CMD_SUB, atk, ownGoalY, isqrt, vecBits, minute, cmd, lineOf, restartWaits, restartAim } from './sim.ts';
 
 function hash(n: number): number {
   n = Math.imul(n ^ (n >>> 16), 0x45d9f3b);
@@ -47,9 +47,26 @@ function bendShot(s: State, t: number): number {
   return Math.abs(off) > Math.trunc((GOAL_HALF * 8) / 10) ? vecBits(-off, 0, 0) : 0;
 }
 
+/** A kick-off or restart (penalties aside): aim, then a short press to pass or a longer one to shoot. */
+function takeRestart(s: State, t: number): number {
+  const r = s.set!;
+  if (r.team !== t || !r.idx) return 0; // wait for the kick; a keeper releases by himself
+  const me = s.teams[t][r.idx], gy = atk(s, t) === -1 ? 0 : H;
+  let dx = W / 2 - me.x, dy = gy - me.y, hold = 14;
+  if (r.type !== 'free' || isqrt(dx * dx + dy * dy) >= 26 * M) {
+    // A corner goes to the man nearest the goal, any other restart to the nearest one.
+    [dx, dy] = restartAim(s, t, me, r.type === 'corner' ? W / 2 : me.x, r.type === 'corner' ? gy : me.y);
+    hold = 3;
+  }
+  const dir = vecBits(dx, dy, 0);
+  if (r.wait < 20) return dir;
+  return s.hold[t] < hold ? dir | KICK : 0; // releasing with no direction keeps the facing
+}
+
 export function cpuInput(s: State, t: number): number {
   const sub = substitution(s, t);
   if (sub || s.phase !== 'play') return sub;
+  if (restartWaits(s) && s.set!.type !== 'penalty') return takeRestart(s, t);
   if (s.after && s.after.team === t && s.after.ticks > 0 && s.ownerTeam < 0) {
     const bend = bendShot(s, t);
     if (bend >= 0) return bend;
