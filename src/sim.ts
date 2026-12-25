@@ -125,6 +125,10 @@ export interface State {
   after: { team: number; ticks: number } | null;
   event: EventCode | '';
   eventFrame: number;
+  /** A penalty kicked and not yet completed: a period does not end meanwhile. */
+  penaltyKick?: { team: number; idx: number } | null;
+  /** Whose shot the keeper last touched: a goal in off him is still the shooter's. */
+  shot?: { team: number; idx: number } | null;
 }
 /** Language-neutral match events; the UI translates them. */
 export type EventCode = 'goal' | 'miss' | 'save' | 'parry' | 'foul' | 'free' | 'penalty' | 'yellow' | 'red' | 'throw' | 'corner' | 'goalkick' | 'half' | 'et' | 'shootout' | 'end' | 'sub';
@@ -140,8 +144,9 @@ const RESTART_WAIT = 5 * TICK_HZ;
 const LEGAL_WAIT = 3 * TICK_HZ; // longest extra pause for the taker to reach the ball and opponents to walk away
 const LEGAL_PAD = 200; // walking targets lie this far inside the legal zone: steer() stops 160 short
 const LINE_WIDTH = M / 4; // this close to the goal line a man stands on it
-/** Opponents' distance from the ball at a restart (Laws 13, 15, 17: a corner counts from the 1 m arc). */
-const KEEP_AWAY = { free: CIRCLE_R, corner: CIRCLE_R + M, throw: 2 * M };
+const KEEPER_LINE = 120; // a ball the keeper plays stays at least this far inside a goal line
+/** Opponents' distance from the ball at a restart (Laws 13-15, 17: a corner counts from the 1 m arc). */
+const KEEP_AWAY = { free: CIRCLE_R, corner: CIRCLE_R + M, throw: 2 * M, penalty: CIRCLE_R };
 const LINE_AIM = 125; // smallest part (‰) of a kick from a boundary line that points away from it, into the pitch
 const AFTERTOUCH_TICKS = 24, CURVE = 22, LIFT = 3; // 0.4 s window; sideways bend ‰ of speed per tick; lift/dip per tick
 
@@ -257,31 +262,50 @@ const barred = (s: State, t: number, i: number) => !!s.set?.taken && s.set.team 
 
 type Spot = NonNullable<State['restart']> | NonNullable<State['set']>;
 
-/** Whether an opponent of the taking side may stand at (x, y); a kick-off (players stand still) and a penalty have no limit here. */
+/** Whether the legal zone applies to player i of team t: the opponents; at a penalty all but the taker and the keeper facing it. */
+const held = (r: Spot, t: number, i: number) => (t === r.team ? r.type === 'penalty' && i !== r.idx : r.type !== 'penalty' || i > 0);
+
+/** Whether a player the zone applies to may stand at (x, y); at a kick-off players stand still, so there is no limit here. */
 function isLegal(s: State, r: Spot, x: number, y: number, pad = 0): boolean {
-  if (r.type === 'kickoff' || r.type === 'penalty') return true;
-  if (boxBarred(s, r) && inBox(x, y, ownGoalY(s, r.team), pad)) return false;
+  if (r.type === 'kickoff') return true;
+  const box = barredBox(s, r);
+  if (box !== null && inBox(x, y, box, pad)) return false;
   if (r.type === 'goalkick') return true;
+  if (r.type === 'penalty' && Math.abs(y - box!) <= PEN_SPOT + pad) return false; // behind the spot
   // At a free kick he may always stand on his own goal line between the posts.
   if (r.type === 'free' && Math.abs(y - ownGoalY(s, 1 - r.team)) <= LINE_WIDTH && Math.abs(x - W / 2) <= GOAL_HALF) return true;
   return dist2({ x, y }, r.x, r.y) >= (KEEP_AWAY[r.type] + pad) ** 2;
 }
 
 const inBox = (x: number, y: number, gy: number, pad: number) => Math.abs(x - W / 2) <= BOX_HALF + pad && Math.abs(y - gy) <= BOX_DEPTH + pad;
-/** The taker's penalty area is closed to opponents at a goal kick and at a free kick from inside it (Laws 13, 16). */
-const boxBarred = (s: State, r: Spot) => r.type === 'goalkick' || (r.type === 'free' && inBox(r.x, r.y, ownGoalY(s, r.team), 0));
+/**
+ * Goal line of the closed penalty area, or null: the taker's at a goal kick and at a free kick from
+ * inside it (Laws 13, 16), the one attacked at a penalty (Law 14).
+ */
+function barredBox(s: State, r: Spot): number | null {
+  if (r.type === 'penalty') return ownGoalY(s, 1 - r.team);
+  const gy = ownGoalY(s, r.team);
+  return r.type === 'goalkick' || (r.type === 'free' && inBox(r.x, r.y, gy, 0)) ? gy : null;
+}
 
 /** (x, y) if legal, else the nearest legal spot, never further off the pitch than (x, y) is. */
 function legalSpot(s: State, r: Spot, x: number, y: number, pad = 0): [number, number] {
   if (isLegal(s, r, x, y, pad)) return [x, y];
   const x0 = Math.min(x, 0), x1 = Math.max(x, W), y0 = Math.min(y, 0), y1 = Math.max(y, H);
   const spots: number[][] = [], xs = [x0, x1], ys = [y0, y1];
-  if (boxBarred(s, r)) {
-    const side = BOX_HALF + pad + 1, front = ownGoalY(s, r.team) + atk(s, r.team) * (BOX_DEPTH + pad + 1);
-    xs.push(W / 2 - side, W / 2 + side); ys.push(front);
-    spots.push([x, front], [W / 2 - side, y], [W / 2 + side, y], [W / 2 - side, front], [W / 2 + side, front]);
+  const box = barredBox(s, r);
+  if (box !== null) {
+    const side = BOX_HALF + pad + 1, into = box ? -1 : 1;
+    xs.push(W / 2 - side, W / 2 + side);
+    spots.push([W / 2 - side, y], [W / 2 + side, y]);
+    // The front of the area and, at a penalty, the line through the spot.
+    for (const depth of r.type === 'penalty' ? [BOX_DEPTH, PEN_SPOT] : [BOX_DEPTH]) {
+      const Y = box + into * (depth + pad + 1);
+      ys.push(Y);
+      spots.push([x, Y], [W / 2 - side, Y], [W / 2 + side, Y]);
+    }
   }
-  if (r.type !== 'kickoff' && r.type !== 'penalty' && r.type !== 'goalkick') {
+  if (r.type !== 'kickoff' && r.type !== 'goalkick') {
     const R = KEEP_AWAY[r.type] + pad + 2; // 2 over: integer rounding must not leave him inside
     const dx = x - r.x, dy = y - r.y, d = isqrt(dx * dx + dy * dy);
     if (d) spots.push([r.x + div(dx * R, d), r.y + div(dy * R, d)]); // straight out
@@ -302,16 +326,24 @@ function legalSpot(s: State, r: Spot, x: number, y: number, pad = 0): [number, n
   return [best[0], best[1]];
 }
 
-/** The taker has not walked to the ball yet, or an opponent is still too close. */
-const notReady = (s: State, r: Spot) => dist2(s.teams[r.team][r.idx], r.x, r.y) > M * M || s.teams[1 - r.team].some((p) => !p.off && !isLegal(s, r, p.x, p.y));
+/** At a penalty the defending keeper stands on his goal line between the posts. */
+const keeperOffLine = (s: State, r: Spot) => {
+  const k = s.teams[1 - r.team][0];
+  return r.type === 'penalty' && (Math.abs(k.y - ownGoalY(s, 1 - r.team)) > LINE_WIDTH || Math.abs(k.x - W / 2) > GOAL_HALF);
+};
+
+/** The taker has not walked to the ball yet, or somebody is not where the Laws want him. */
+const notReady = (s: State, r: Spot) => dist2(s.teams[r.team][r.idx], r.x, r.y) > M * M || keeperOffLine(s, r)
+  || s.teams.some((team, t) => team.some((p, i) => !p.off && held(r, t, i) && !isLegal(s, r, p.x, p.y)));
 
 /** A walking target of team t made legal while the other side's restart waits. */
 const allowed = (s: State, t: number, x: number, y: number): [number, number] =>
   restartWaits(s) && s.set!.team !== t ? legalSpot(s, s.set!, x, y, LEGAL_PAD) : [x, y];
 
-/** Opponents inside the forbidden zone are put on its edge. */
+/** Players inside the forbidden zone are put on its edge, a penalty keeper back on his line. */
 function keepDistance(s: State, r: Spot) {
-  for (const p of s.teams[1 - r.team]) if (!p.off) [p.x, p.y] = legalSpot(s, r, p.x, p.y);
+  s.teams.forEach((team, t) => team.forEach((p, i) => { if (!p.off && held(r, t, i)) [p.x, p.y] = legalSpot(s, r, p.x, p.y); }));
+  if (keeperOffLine(s, r)) Object.assign(s.teams[1 - r.team][0], { x: W / 2, y: ownGoalY(s, 1 - r.team) });
 }
 
 function home(s: State, t: number, i: number): [number, number] {
@@ -349,6 +381,7 @@ function placeBall(s: State, x: number, y: number) {
   s.ownerTeam = s.ownerIdx = -1;
   s.after = null;
   s.set = null;
+  s.penaltyKick = s.shot = null;
 }
 
 /** The whistle: the ball lies on the spot and the taker stands at it until he kicks. */
@@ -375,6 +408,9 @@ function aimIn(r: { x: number; y: number }, dx: number, dy: number): [number, nu
   const d = isqrt(x * x + y * y) || 1;
   return [div(x * 1000, d), div(y * 1000, d)];
 }
+
+/** A penalty aim turned forward (Law 14). */
+const aimAhead = (s: State, t: number, dx: number, dy: number) => aimIn({ x: W / 2, y: ownGoalY(s, t) }, dx, dy);
 
 /**
  * Direction of a restart pass: to the free team-mate (no opponent within 4 m) closest to (x, y),
@@ -458,12 +494,9 @@ function deadBall(s: State) {
         if (p.off) return;
         if (r && r.team === t && r.idx === i) return steer(p, r.x, r.y, runSpeed(s, p));
         let [x, y] = home(s, t, i);
-        if (r && r.type === 'penalty' && i > 0 && Math.abs(y - ownGoalY(s, 1 - r.team)) < BOX_DEPTH + M) {
-          y = ownGoalY(s, 1 - r.team) + atk(s, 1 - r.team) * (BOX_DEPTH + 2 * M);
-        }
         if (r && r.type === 'penalty' && i === 0 && t !== r.team) [x, y] = [W / 2, ownGoalY(s, t)];
-        // Once the pause is over an opponent takes the shortest way out.
-        if (r && t !== r.team) [x, y] = legalSpot(s, r, late ? p.x : x, late ? p.y : y, LEGAL_PAD);
+        // Once the pause is over a player too close takes the shortest way out.
+        if (r && held(r, t, i)) [x, y] = legalSpot(s, r, late ? p.x : x, late ? p.y : y, LEGAL_PAD);
         steer(p, x, y, runSpeed(s, p));
       });
     }
@@ -483,7 +516,7 @@ function deadBall(s: State) {
       Object.assign(p, { down: 0, fx: div(dx * 1000, d), fy: div(dy * 1000, d) }); // a fouled player takes it on his feet
       if (r.type === 'penalty') {
         s.pk = { team: r.team, idx: r.idx, kicked: 0, t: 0, dive: 0, wait: 0 };
-        Object.assign(s.teams[1 - r.team][0], { x: W / 2, y: ownGoalY(s, 1 - r.team), vx: 0, vy: 0 });
+        Object.assign(s.teams[1 - r.team][0], { fx: 0, fy: atk(s, 1 - r.team) * 1000, vx: 0, vy: 0, ax: 0, ay: 0 });
       }
       s.restart = null;
       startRestart(s, r.type, r.team, r.idx, r.x, r.y);
@@ -491,6 +524,7 @@ function deadBall(s: State) {
     }
     case 'goal':
       if (s.period === 4) nextPenalty(s);
+      else if (s.tick >= periodEnd(s)) endPeriod(s); // a penalty scored after time was up
       else kickoff(s, s.kickoffTeam);
       break;
     case 'half':
@@ -576,9 +610,23 @@ function live(s: State, inputs: readonly number[]) {
   else if (s.pk && s.phase === 'play' && ++s.pk.wait > 600 && s.ownerTeam === s.pk.team) kick(s, s.pk.team, s.teams[s.pk.team][s.pk.idx], 20); // nobody shoots in 10 s (a player left the phone): he shoots himself
   rules(s);
   if (s.phase !== 'play' || s.period === 4 || restartWaits(s)) return;
-  s.tick++;
-  const r = s.regTicks, ends = [r >> 1, r, r + div(r, 6), r + div(r, 3)];
-  if (s.tick >= ends[s.period]) endPeriod(s);
+  if (s.penaltyKick && penaltyOver(s, s.penaltyKick)) s.penaltyKick = null;
+  const end = periodEnd(s);
+  if (s.tick < end) s.tick++;
+  if (s.tick >= end && !s.penaltyKick) endPeriod(s); // Law 7: a penalty is completed first
+}
+
+/** Match clock at which the current period ends. */
+function periodEnd(s: State): number {
+  const r = s.regTicks;
+  return [r >> 1, r, r + div(r, 6), r + div(r, 3)][s.period];
+}
+
+/** A kicked penalty is over once another player plays it, it is held or stops, or the keeper turns it away. */
+function penaltyOver(s: State, k: { team: number; idx: number }): boolean {
+  const b = s.ball, keeperTouch = s.lastTouch !== k.team && s.lastIdx === 0;
+  if (!keeperTouch && !(s.lastTouch === k.team && s.lastIdx === k.idx)) return true;
+  return s.ownerTeam >= 0 || (!b.vx && !b.vy && !b.vz) || (keeperTouch && b.vy * atk(s, 1 - k.team) > 0);
 }
 
 /** Level after this match, counting a two-legged tie's aggregate and away goals. */
@@ -625,6 +673,8 @@ function setupPenalty(s: State) {
   s.controlled[t] = idx;
   s.phase = 'shootout'; s.timer = 60;
   give(s, t, idx);
+  s.set = { type: 'penalty', team: t, idx, x: W / 2, y: PEN_SPOT, wait: 0, taken: 0 };
+  standAtBall(s); // the ball stays on the spot while he aims
 }
 
 function penaltyResult(s: State, scored: boolean) {
@@ -654,7 +704,7 @@ function control(s: State, t: number, p: Player, inp: number) {
     const v = own ? dribbleSpeed(s, p) : runSpeed(s, p);
     p.fx = dx; p.fy = dy; p.vx = div(dx * v, 1000); p.vy = div(dy * v, 1000);
   } else {
-    if (dx || dy) [p.fx, p.fy] = taking ? aimIn(s.set!, dx, dy) : [dx, dy];
+    if (dx || dy) [p.fx, p.fy] = penalty ? aimAhead(s, t, dx, dy) : taking ? aimIn(s.set!, dx, dy) : [dx, dy];
     p.vx = p.vy = 0;
   }
   if (inp & KICK) {
@@ -713,11 +763,12 @@ function kick(s: State, t: number, p: Player, hold: number) {
     if (aim) { dx = aim[0] - b.x; dy = aim[1] - b.y; s.stats.shots[t]++; }
   }
   if (restartWaits(s)) [dx, dy] = aimIn(s.set!, dx, dy); // also after a pass has led its man or gone astray
+  if (s.pk && !s.pk.kicked) [dx, dy] = aimAhead(s, t, dx, dy);
   const len = isqrt(dx * dx + dy * dy) || 1;
   b.vx = div(dx * speed, len); b.vy = div(dy * speed, len); b.vz = vz;
   s.ownerTeam = s.ownerIdx = -1; s.lastTouch = t; s.lastIdx = s.teams[t].indexOf(p); p.cool = 14;
   s.after = { team: t, ticks: AFTERTOUCH_TICKS };
-  if (s.pk) { s.pk.kicked = 1; s.pk.dive = rnd(s, 3) - 1; }
+  if (s.pk) { s.pk.kicked = 1; s.pk.dive = rnd(s, 3) - 1; s.penaltyKick = { team: t, idx: s.lastIdx }; }
 }
 
 /**
@@ -739,6 +790,7 @@ function aftertouch(s: State, inputs: readonly number[]) {
     const nl = isqrt(nvx * nvx + nvy * nvy) || 1;
     b.vx = div(nvx * speed, nl); b.vy = div(nvy * speed, nl);
     if (s.set) { b.vx = offLine(b.vx, s.set.x, W, 0); b.vy = offLine(b.vy, s.set.y, H, 0); } // nor bent back over that line
+    if (s.pk) b.vy = offLine(b.vy, ownGoalY(s, a.team), H, div(speed * LINE_AIM, 1000)); // a penalty stays forward
   }
   if (along < -500 && b.vz >= -GRAVITY) b.vz += LIFT; // pull back: lift
   if (along > 500 && b.z > 0) b.vz -= LIFT; // push forward: dip
@@ -748,6 +800,7 @@ function dribble(s: State) {
   const p = s.teams[s.ownerTeam][s.ownerIdx], b = s.ball;
   b.x = p.x + div(p.fx * 360, 1000); b.y = p.y + div(p.fy * 360, 1000);
   b.z = 0; b.vx = p.ax; b.vy = p.ay; b.vz = 0;
+  if (!s.ownerIdx) b.y = clamp(b.y, KEEPER_LINE, H - KEEPER_LINE); // a keeper never carries it over a goal line
 }
 
 const NET_DEPTH = 2 * M, BALL_R = 250;
@@ -789,14 +842,14 @@ function keeper(s: State, t: number) {
       const opp = s.teams[1 - t].filter((o) => !o.off);
       let best: Player | null = null;
       for (const q of s.teams[t].slice(1)) {
-        if (q.off || q.down || dist2(q, k.x, k.y) > 35 * M * 35 * M || dist2(q, k.x, k.y) < 6 * M * 6 * M) continue;
+        if (q.off || q.down || (q.y - k.y) * a < 0 || dist2(q, k.x, k.y) > 35 * M * 35 * M || dist2(q, k.x, k.y) < 6 * M * 6 * M) continue; // never back towards his goal
         if (opp.some((o) => dist2(o, q.x, q.y) < 7 * M * 7 * M)) continue;
         if (!best || (q.y - best.y) * a > 0) best = q;
       }
       const tx = best ? best.x + best.ax * 20 : clamp(k.x + rnd(s, 16 * M + 1) - 8 * M, 8 * M, W - 8 * M), ty = best ? best.y + best.ay * 20 : k.y + a * 42 * M;
       const dx = tx - k.x, dy = ty - k.y, d = isqrt(dx * dx + dy * dy) || 1;
       const speed = best ? clamp(div(d * 16, 1000) + 60, 200, 480) : 400;
-      b.x = k.x + div(dx * 600, d); b.y = k.y + div(dy * 600, d); // released in front of him, not at his feet
+      b.x = k.x + div(dx * 600, d); b.y = clamp(k.y + div(dy * 600, d), KEEPER_LINE, H - KEEPER_LINE); // released in front of him, not at his feet
       b.vx = div(dx * speed, d); b.vy = div(dy * speed, d); b.vz = best ? 60 : 170;
       s.ownerTeam = s.ownerIdx = -1; s.lastTouch = t; s.lastIdx = 0; k.cool = 12; s.keeperHold = 0; // just long enough not to catch his own throw
       s.release = 24;
@@ -830,8 +883,8 @@ function keeperSave(s: State, t: number) {
   // Even a keeper who is still recovering blocks a ball struck straight at his body: it bounces off.
   if (k.cool && s.ownerTeam < 0 && b.z < 2 * M && dist2(k, b.x, b.y) < 380 * 380 && Math.abs(b.vy) > 120) {
     b.vy = atk(s, t) * Math.max(120, div(Math.abs(b.vy) * 3, 10)); b.vx = div(b.vx * 5, 10) + (b.x >= k.x ? 90 : -90); b.vz = 30; // away from goal
-    s.lastTouch = t; s.lastIdx = 0;
-    if (gy === 0 ? b.y < 120 : b.y > H - 120) b.y = gy === 0 ? 120 : H - 120;
+    keeperTouch(s, t);
+    if (gy === 0 ? b.y < KEEPER_LINE : b.y > H - KEEPER_LINE) b.y = gy === 0 ? KEEPER_LINE : H - KEEPER_LINE;
     return;
   }
   // A pass from a team-mate (a back-pass) is simply collected, also right after the keeper's own throw.
@@ -852,18 +905,24 @@ function keeperSave(s: State, t: number) {
   if (!backPass && rnd(s, 100) >= chance) { k.cool = s.pk ? 90 : s.ownerTeam >= 0 ? 10 : 14; return; }
   if (towardGoal && !backPass) onTarget(s, 1 - t);
   // He got to it before it crossed the line: the ball stays in play.
-  const line = 120;
-  if (gy === 0 ? b.y < line : b.y > H - line) b.y = gy === 0 ? line : H - line;
+  if (gy === 0 ? b.y < KEEPER_LINE : b.y > H - KEEPER_LINE) b.y = gy === 0 ? KEEPER_LINE : H - KEEPER_LINE;
   if (speed > 330) {
     // Parried wide, towards the nearer post and beyond, not back into the middle of the box.
     const wide = b.x >= W / 2 ? 1 : -1;
     b.vy = atk(s, t) * Math.max(140, div(Math.abs(b.vy) * 3, 10)); b.vx = wide * (160 + rnd(s, 120)) + div(b.vx, 4); b.vz = 45; // never back towards the goal
-    s.ownerTeam = s.ownerIdx = -1; s.lastTouch = t; s.lastIdx = 0; k.cool = 14;
+    s.ownerTeam = s.ownerIdx = -1; keeperTouch(s, t); k.cool = 14;
     say(s, 'parry');
     return;
   }
   if (speed > 200) say(s, 'save');
+  keeperTouch(s, t);
   give(s, t, 0);
+}
+
+function keeperTouch(s: State, t: number) {
+  if (s.lastTouch !== t) s.shot = { team: s.lastTouch, idx: s.lastIdx };
+  else if (s.lastIdx) s.shot = null;
+  s.lastTouch = t; s.lastIdx = 0;
 }
 
 /** A save or a goal is an attempt on target even when it was not struck as a shot (a cross, a deflection). */
@@ -969,6 +1028,7 @@ function out(s: State, team: number, type: RestartType, x: number, y: number, la
   if (idx < 0) idx = nearestOutfield(s, team, x, y, -1);
   const crossed = type === 'throw' || type === 'corner' || type === 'goalkick';
   s.phase = 'out'; s.timer = type === 'penalty' ? 90 : crossed ? 60 + OUT_ROLL : 60; s.restart = { type, team, idx, x, y };
+  if (s.penaltyKick && s.tick >= periodEnd(s)) return endPeriod(s); // time was up: no restart after the penalty
   for (const p of s.teams.flat()) p.slide = 0; // the whistle ends every slide
   if (crossed) { s.ownerTeam = s.ownerIdx = -1; s.after = null; } // ball rolls on over the line first (see deadBall)
   else placeBall(s, x, y);
@@ -989,10 +1049,14 @@ function rules(s: State) {
   if (b.y >= 0 && b.y <= H) return;
   const end = b.y < 0 ? (s.sides[0] === -1 ? 1 : 0) : s.sides[0] === -1 ? 0 : 1; // team defending this end
   if (Math.abs(b.x - W / 2) < GOAL_HALF && b.z < CROSSBAR) {
-    const scorer = 1 - end, scorerPlayer = s.teams[s.lastTouch][s.lastIdx];
+    // In off the keeper it is still the shooter's goal.
+    const shot = s.lastTouch === end && !s.lastIdx ? (s.penaltyKick ?? s.shot) : null;
+    const by = shot && shot.team !== end ? shot : { team: s.lastTouch, idx: s.lastIdx };
+    const pen = s.penaltyKick?.team === by.team && s.penaltyKick.idx === by.idx ? 1 : 0;
+    const scorer = 1 - end, scorerPlayer = s.teams[by.team][by.idx];
     s.score[scorer]++;
     onTarget(s, scorer);
-    s.stats.goals.push({ t: scorer, n: scorerPlayer ? scorerPlayer.n : 0, min: Math.max(1, minute(s)), og: s.lastTouch === end ? 1 : 0, pen: s.pk ? 1 : 0 });
+    s.stats.goals.push({ t: scorer, n: scorerPlayer ? scorerPlayer.n : 0, min: Math.max(1, minute(s)), og: by.team === end ? 1 : 0, pen });
     s.phase = 'goal'; s.timer = 150; s.kickoffTeam = end; s.pk = null;
     s.ownerTeam = s.ownerIdx = -1;
     say(s, 'goal');

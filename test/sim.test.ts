@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { newMatch, step, cmd, W, H, M, CIRCLE_R, BOX_HALF, BOX_DEPTH, GOAL_HALF, KICK, UP, DOWN, LEFT, RIGHT, CMD_PAUSE, CMD_SUB, type State, type MatchSetup } from '../src/sim.ts';
+import { newMatch, step, cmd, W, H, M, CIRCLE_R, PEN_SPOT, BOX_HALF, BOX_DEPTH, GOAL_HALF, KICK, UP, DOWN, LEFT, RIGHT, CMD_PAUSE, CMD_SUB, type State, type MatchSetup } from '../src/sim.ts';
 import { cpuInput } from '../src/ai.ts';
 import { TEAMS, teamSetup } from '../src/data.ts';
 
@@ -364,15 +364,18 @@ type Pos = { x: number; y: number };
 
 const inArea = (s: State, team: number, p: Pos) => Math.abs(p.x - W / 2) <= BOX_HALF && Math.abs(p.y - (s.sides[team] === -1 ? H : 0)) <= BOX_DEPTH;
 
-/** What the Laws ask of every man while a restart waits (penalties aside): the offenders, empty when all is well. */
+/** What the Laws ask of every man while a restart waits: the offenders, empty when all is well. */
 function offenders(s: State, r: Spot): string[] {
   const bad: string[] = [], opp = 1 - r.team;
   const apart = (p: Pos, d: number) => (p.x - r.x) ** 2 + (p.y - r.y) ** 2 >= d * d;
   s.teams.forEach((team, t) => team.forEach((p, i) => {
-    if (p.off || (t === r.team && (r.type !== 'kickoff' || i === r.idx))) return;
+    if (p.off || (t === r.team && (i === r.idx || (r.type !== 'kickoff' && r.type !== 'penalty')))) return;
     const ownHalf = (s.sides[t] === -1 ? p.y - H / 2 : H / 2 - p.y) >= 0;
     const onOwnLine = Math.abs(p.y - (s.sides[t] === -1 ? H : 0)) <= M / 4 && Math.abs(p.x - W / 2) <= GOAL_HALF;
-    const ok = r.type === 'kickoff' ? ownHalf && (t !== opp || apart(p, CIRCLE_R))
+    const goalY = s.sides[opp] === -1 ? H : 0; // the goal the taker attacks
+    const ok = r.type === 'penalty'
+      ? (t === opp && i === 0 ? onOwnLine : !inArea(s, opp, p) && Math.abs(p.y - goalY) > PEN_SPOT && apart(p, CIRCLE_R))
+      : r.type === 'kickoff' ? ownHalf && (t !== opp || apart(p, CIRCLE_R))
       : r.type === 'throw' ? apart(p, 2 * M)
       : r.type === 'corner' ? apart(p, CIRCLE_R + M)
       : r.type === 'goalkick' ? !inArea(s, r.team, p)
@@ -388,7 +391,7 @@ const onPitch = (p: Pos) => p.x >= 0 && p.x <= W && p.y >= 0 && p.y <= H;
 function stepChecked(s: State, inputs: number[], where: string, human?: number): void {
   const before = s.teams.map((team) => team.map((p) => ({ x: p.x, y: p.y }))), phase = s.phase, waiting = s.phase === 'play' && s.set && !s.set.taken;
   step(s, inputs);
-  if (!(phase === 'out' || waiting) || (s.phase === 'play' && s.set?.type === 'penalty')) return; // a penalty places the keeper
+  if (!(phase === 'out' || waiting) || (waiting && !(s.set && !s.set.taken))) return; // kicked: everybody is free
   const late = phase === 'out' && s.phase === 'play' && s.timer <= -3 * 60; // the cap: put on the edge
   s.teams.forEach((team, t) => team.forEach((p, i) => {
     if (p.off) return;
@@ -410,7 +413,7 @@ test('while a restart waits and at the kick everybody stands at a legal distance
       const where = `seed ${seed} frame ${s.frame}`;
       stepChecked(s, [cpuInput(s, 0), cpuInput(s, 1)], where);
       const r = s.set;
-      if (s.phase !== 'play' || !r || r.taken || r.type === 'penalty') continue;
+      if (s.phase !== 'play' || !r || r.taken) continue;
       if (!r.wait) seen[r.type] = (seen[r.type] ?? 0) + 1; // wait 0: the whistle
       assert.deepEqual(offenders(s, r), [], `${where} ${r.type}`);
     }
@@ -475,4 +478,194 @@ test('a human opponent running at the ball stops at the edge; after the kick he 
   Object.assign(s.teams[0][s.controlled[0]], { x: W - M, y: H / 2 });
   step(s, [0, 0]);
   assert.ok(Math.abs(s.teams[0][s.controlled[0]].x - (W - M)) < M / 2, 'not pushed away any more');
+});
+
+const STICKS = [0, UP, DOWN, LEFT, RIGHT, UP | LEFT, UP | RIGHT, DOWN | LEFT, DOWN | RIGHT];
+/** The goal line a team defends. */
+const goalLine = (s: State, t: number) => (s.sides[t] === -1 ? H : 0);
+const endOfPeriod = (s: State) => [s.regTicks / 2, s.regTicks, s.regTicks + s.regTicks / 6, s.regTicks + s.regTicks / 3][s.period];
+
+/** A penalty for `team`, everybody strewn about first: in the box, behind the goal line, on the spot. */
+function penaltyFor(seed: number, team: number, period = 0, tick?: number): State {
+  const s = newMatch(seed, setup({ pitch: 4 }));
+  s.period = period; s.sides = period % 2 ? [1, -1] : [-1, 1];
+  if (tick !== undefined) s.tick = endOfPeriod(s) - tick;
+  const gy = goalLine(s, 1 - team), y = Math.abs(gy - PEN_SPOT);
+  s.teams.flat().forEach((p, i) => {
+    const n = seed * 31 + i * 17;
+    Object.assign(p, { x: W / 2 + ((n % 41) - 20) * M, y: Math.abs(gy - ((n * 7) % 24) * M) });
+    if (i % 9 === seed % 9) Object.assign(p, { x: W / 2, y });
+  });
+  s.phase = 'out'; s.timer = 90; s.restart = { type: 'penalty', team, idx: 1 + (seed % 10), x: W / 2, y };
+  return s;
+}
+
+/** Walks up to the whistle. */
+function whistle(s: State): State {
+  for (let f = 0; f < 600 && s.phase === 'out'; f++) stepChecked(s, [0, 0], `frame ${f}`);
+  assert.equal(s.phase, 'play');
+  return s;
+}
+
+/** The taker holds `stick` and KICK for `press` frames, then lets KICK go: returns when the ball has left. */
+function shoot(s: State, stick: number, press = 14): State {
+  const t = s.pk!.team;
+  run(s, t, stick, 2);
+  run(s, t, stick | KICK, press);
+  run(s, t, stick, 1);
+  assert.equal(s.ownerTeam, -1, 'kicked');
+  return s;
+}
+
+test('at a penalty all but the taker and the keeper are out of the area, behind the spot and 9.15 m away; the keeper is on his line', () => {
+  for (let seed = 1; seed <= 100; seed++) {
+    const s = whistle(penaltyFor(seed, seed % 2, (seed >> 1) % 2));
+    for (let f = 0; f < 200; f++) {
+      assert.deepEqual(offenders(s, s.set!), [], `seed ${seed} frame ${f}`);
+      // Both humans lean on their sticks: neither may walk in, the taker only aims.
+      stepChecked(s, [STICKS[seed % 9], STICKS[(seed + 3 + (f >> 5)) % 9]], `seed ${seed}`, s.controlled[0]);
+    }
+  }
+});
+
+test('a half and a match never end while a penalty waits or is in play', () => {
+  const outcomes = new Set<string>();
+  for (let seed = 1; seed <= 100; seed++) {
+    for (const [period, left] of [[0, 1], [1, 1], [2, 1], [3, 1], [1, 20]]) {
+      const s = penaltyFor(seed, (seed + period) % 2, period, left), t = s.restart!.team, where = `seed ${seed} period ${period}`;
+      whistle(s);
+      const idx = s.pk!.idx;
+      shoot(s, STICKS[seed % 9], seed % 2 ? 3 : 14 + (seed % 30));
+      let last = '';
+      for (let f = 0; f < 900 && s.phase !== 'half' && s.phase !== 'end'; f++) {
+        last = s.phase === 'goal' ? 'goal' : s.ownerTeam >= 0 ? 'held' : s.lastIdx === 0 ? 'keeper' : s.lastIdx === idx && s.lastTouch === t ? 'loose' : 'another';
+        step(s, [0, 0]);
+        assert.ok(s.phase !== 'kickoff' && s.phase !== 'out', `${where}: ${s.phase} after time`);
+        if (s.phase === 'play') assert.ok(s.penaltyKick || s.tick < endOfPeriod(s), `${where} frame ${f}: play goes on after the penalty`);
+      }
+      assert.ok(s.phase === 'half' || s.phase === 'end', `${where}: ${s.phase}`);
+      assert.equal(s.tick, endOfPeriod(s), where);
+      outcomes.add(last);
+    }
+  }
+  assert.ok(outcomes.has('goal') && outcomes.size > 2, [...outcomes].join());
+});
+
+test('a penalty always goes forward, whatever the stick says', () => {
+  for (let seed = 1; seed <= 100; seed++) {
+    for (const team of [0, 1]) {
+      for (const [n, kicker] of [...STICKS, 'cpu', 'auto'].entries()) {
+        const s = whistle(penaltyFor(seed, team, (seed + n) % 2)), dir = s.sides[team], idx = s.pk!.idx, spot = s.ball.y;
+        for (let f = 0; f < 700 && s.phase === 'play'; f++) {
+          const word = kicker === 'cpu' ? cpuInput(s, team) : kicker === 'auto' ? 0 : (kicker as number) | (f > 1 && f < 2 + (seed % 2 ? 2 : 20) ? KICK : 0);
+          step(s, team ? [0, word] : [word, 0]);
+          if (s.lastTouch !== team || s.lastIdx !== idx) break;
+          assert.ok((s.ball.y - spot) * dir >= 0, `seed ${seed} team ${team} ${kicker} frame ${f}: ball behind the spot`);
+          if (s.ownerTeam < 0 && f < 40) assert.ok(s.ball.vy * dir > 0 || s.phase !== 'play', `seed ${seed} ${kicker}: not forward`);
+        }
+      }
+    }
+  }
+});
+
+/** A kicked penalty, both keepers out of the way, the ball then rolling at the goal from the spot. */
+function slowPenalty(seed: number): [State, number] {
+  const team = seed % 2, s = shoot(whistle(penaltyFor(seed, team, (seed >> 1) % 2)), 0);
+  s.teams.forEach((all, t) => all.forEach((p, i) => { if (i && (t !== team || i !== s.lastIdx)) p.off = 1; })); // nobody in the way
+  s.teams[0][0].x = s.teams[1][0].x = 0;
+  Object.assign(s.ball, { x: W / 2, z: 0, vx: 0, vy: s.sides[team] * (250 + (seed % 20)), vz: 0 });
+  return [s, team];
+}
+const scoreIt = (s: State) => { for (let f = 0; f < 200 && s.phase === 'play'; f++) step(s, [0, 0]); return s.stats.goals[0]; };
+
+test('a penalty goal counts as a penalty however late, and off the keeper; a rebound by another player does not', () => {
+  for (let seed = 1; seed <= 100; seed++) {
+    const [s, team] = slowPenalty(seed), idx = s.lastIdx, n = s.teams[team][idx].n;
+    const off = structuredClone(s), rebound = structuredClone(s);
+    const goal = scoreIt(s);
+    assert.ok(s.pk === null && s.phase === 'goal', `seed ${seed}: slower than the 30 frames`);
+    assert.deepEqual([goal.t, goal.n, goal.pen, goal.og], [team, n, 1, 0], `seed ${seed}`);
+    off.lastTouch = 1 - team; off.lastIdx = 0;
+    const g = scoreIt(off);
+    assert.deepEqual([g.t, g.n, g.pen, g.og], [team, n, 1, 0], `seed ${seed}: off the keeper`);
+    rebound.lastIdx = idx === 9 ? 8 : 9;
+    assert.equal(scoreIt(rebound).pen, 0, `seed ${seed}: rebound`);
+  }
+});
+
+test('a keeper never puts the ball into his own net: a shot off him is the shooter\'s, a held ball stays out', () => {
+  let parried = 0, held = 0;
+  for (let seed = 1; seed <= 100; seed++) {
+    const s = newMatch(seed, setup({ pitch: seed % 7 })), k = s.teams[0][0], shooter = s.teams[1][10];
+    s.phase = 'play'; s.teams.flat().forEach((p) => Object.assign(p, { x: 2 * M, y: H / 2 }));
+    // The keeper stands by his line facing his own net as the shot arrives.
+    Object.assign(k, { x: W / 2, y: H - 200 - (seed % 7) * 20, fx: 0, fy: 1000 });
+    Object.assign(s.ball, { x: W / 2 + ((seed % 9) - 4) * 100, y: k.y - 700, z: 0, vx: 0, vy: seed % 2 ? 420 : 260, vz: 0 });
+    s.lastTouch = 1; s.lastIdx = 10;
+    step(s, [0, 0]);
+    if (s.lastTouch !== 0) continue; // beaten
+    if (s.ownerTeam === 0) {
+      held++;
+      for (let f = 0; f < 120; f++) {
+        if (s.ownerTeam === 0 && s.ownerIdx === 0) Object.assign(k, { fx: 0, fy: 1000, ay: 300, y: Math.min(H, k.y + 100) }); // carried at the net
+        step(s, [0, 0]);
+        assert.deepEqual([s.score, s.stats.corners], [[0, 0], [0, 0]], `seed ${seed} frame ${f}`);
+      }
+    } else {
+      parried++;
+      Object.assign(s.ball, { x: W / 2, y: H - M, z: 0, vx: 0, vy: 300, vz: 0 }); // and it still goes in
+      k.x = 0;
+      for (let f = 0; f < 30 && s.phase === 'play'; f++) step(s, [0, 0]);
+      const g = s.stats.goals[0];
+      assert.deepEqual([g.t, g.n, g.og], [1, shooter.n, 0], `seed ${seed}`);
+    }
+  }
+  assert.ok(parried > 10 && held > 10, `parried ${parried}, held ${held}`);
+  // The throw never goes back towards his own goal, whoever is free there.
+  for (let seed = 1; seed <= 100; seed++) {
+    const s = newMatch(seed, setup()), k = s.teams[0][0];
+    s.phase = 'play'; s.teams.flat().forEach((p) => Object.assign(p, { x: 2 * M, y: 10 * M }));
+    Object.assign(k, { x: W / 2, y: H - 12 * M });
+    Object.assign(s.teams[0][3], { x: W / 2 + ((seed % 21) - 10) * M, y: H - M }); // the only mate in range, behind him
+    s.ownerTeam = 0; s.ownerIdx = 0; s.lastTouch = 0; s.lastIdx = 0; s.keeperHold = 55;
+    step(s, [0, 0]);
+    assert.ok(s.ownerTeam < 0 && s.ball.vy < 0, `seed ${seed}: thrown at his own goal`);
+  }
+});
+
+test('after the kick the taker stays off the ball and the others run in', () => {
+  for (let seed = 1; seed <= 100; seed++) {
+    const s = shoot(whistle(penaltyFor(seed, seed % 2)), STICKS[seed % 9]), t = s.lastTouch, i = s.lastIdx;
+    const before = s.teams.map((team) => team.map((p) => p.x + ':' + p.y));
+    for (let f = 0; f < 90 && s.phase === 'play'; f++) {
+      step(s, [0, 0]);
+      if (s.lastTouch !== t || s.lastIdx !== i) break;
+      assert.ok(s.ownerTeam < 0, `seed ${seed}: the taker played it again`);
+    }
+    assert.ok(s.teams.some((team, tt) => team.some((p, ii) => ii > 0 && (tt !== t || ii !== i) && p.x + ':' + p.y !== before[tt][ii])), `seed ${seed}: nobody moved`);
+  }
+});
+
+test('shoot-out: the kick goes forward, the keeper is on his line and the others stay in the middle', () => {
+  for (let seed = 1; seed <= 100; seed++) {
+    const s = newMatch(seed, setup({ penalties: true }));
+    Object.assign(s, { period: 3, phase: 'half', timer: 1 });
+    step(s, [0, 0]);
+    for (let n = 0; n < 4 && s.phase !== 'end'; n++) {
+      while (s.phase !== 'play') step(s, [0, 0]);
+      const t = s.pk!.team, idx = s.pk!.idx, k = s.teams[1 - t][0], spot = s.ball.y, stick = STICKS[(seed + n) % 9];
+      const others = () => s.teams.flatMap((team, tt) => team.filter((_, i) => !(tt === t && i === idx) && !(tt !== t && i === 0)));
+      assert.ok(others().every((p) => Math.abs(p.y - H / 2) < 10 * M), `seed ${seed}: in the middle`);
+      const stood = JSON.stringify(others().map((p) => [p.x, p.y]));
+      assert.deepEqual([k.x, k.y], [W / 2, 0], `seed ${seed}: keeper on the line`);
+      for (let f = 0; f < 400 && s.phase === 'play'; f++) {
+        const word = stick | (f > 1 && f < 16 ? KICK : 0);
+        step(s, [word, word]);
+        if (s.phase !== 'play') break;
+        if (s.pk && !s.pk.kicked) assert.deepEqual([k.x, k.y], [W / 2, 0], `seed ${seed}: keeper left the line`);
+        if (s.lastTouch === t) assert.ok(s.ball.y <= spot, `seed ${seed} stick ${stick}: backwards`);
+        assert.equal(JSON.stringify(others().map((p) => [p.x, p.y])), stood, `seed ${seed}: somebody ran in`);
+      }
+    }
+  }
 });
