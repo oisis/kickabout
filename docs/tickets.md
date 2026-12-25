@@ -6,7 +6,7 @@ Status: approved 2026-12-25.
 - Mock-ups: https://claude.ai/artifact/648orsPv92z3C9EgXGuGcs
 - Controls stay as they are: stick, PASS, SHOT.
 - `src/sim.ts` stays deterministic: integers only, `step()` is the only mutator, new `State` fields are optional.
-- `SIM_VERSION` goes from 2 to 3 once, in T2.1. Groups 2-6 are released together, client and server at the same time. Older apps are refused online and must update.
+- `SIM_VERSION` is 3 since T2.1. Group 2 was released on its own (2.6.1), so group 3 starts with 4. Every release that changes the course of a match needs a new number, client and server at the same time. Older apps are refused online and must update.
 - Every ticket: lint, build and the full test suite pass before its commit.
 
 ## Baseline (measured on 2.5.0)
@@ -43,7 +43,7 @@ Status: approved 2026-12-25.
 - [x] T2.4: Penalties (Law 14): other players outside the area, behind the spot, 9.15 m away; a half never ends during a penalty; no backward kick; penalty goals are recorded as penalties; no own goal by a keeper facing his net. Files: `src/sim.ts`, tests. Done when: a test covers each point over 100 seeds.
 - [x] T2.5: Throw-ins by hand (Law 15) and no direct goal from a throw-in. Files: `src/sim.ts`, `src/render.ts`, `src/screens.ts`, `src/lang.ts`, tests. Done when: a direct goal gives a goal kick, and a screenshot shows the ball in the hands.
 
-## Group 3: Ball, offside, fouls (branch: feature/match-engine-3)
+## Group 3: Ball, offside, fouls (branch: feature/match-engine-3, base: ee091d0)
 
 - [ ] T3.1: The whole ball must cross the line for a goal or out (Laws 9, 10), using the drawn ball size. Files: `src/sim.ts`, tests. Done when: centre over the line is play on, whole ball over is a goal or out.
 - [ ] T3.2: Back-pass (Law 12): the keeper plays it with his feet, can be challenged and releases it quickly. Hands stay allowed after a header. Files: `src/sim.ts`, tests. Done when: both cases are tested.
