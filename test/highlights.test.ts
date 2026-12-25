@@ -14,7 +14,7 @@ class El {
   all(): El[] { return [this, ...this.children.flatMap((c) => (c instanceof El ? c.all() : []))]; }
   get text(): string { return this.children.map((c) => (c instanceof El ? c.text : c)).join(''); }
 }
-const stored = new Map<string, string>(), root = new El();
+const stored = new Map([['kickabout.lang', 'pl']]), root = new El();
 Object.assign(globalThis, {
   Node: El,
   addEventListener: () => {},
