@@ -17,6 +17,8 @@ export const CIRCLE_R = 9370;
 export const PEN_SPOT = 11264;
 export const BALL_R = 312; // the ball as drawn on the ground (render.ts), outline included
 export const LINE_HALF = 61; // half the width of a drawn pitch line
+/** Posts and crossbar are round, this thick (12 cm, like the line); GOAL_HALF and CROSSBAR are their inner faces. */
+export const POST_R = LINE_HALF;
 /** How far past a line's coordinate the centre is when the whole ball is over its outer edge (Laws 9, 10). */
 const OUT = LINE_HALF + BALL_R;
 
@@ -46,15 +48,15 @@ export const FORMATIONS: { name: string; pos: number[][] }[] = [
 /** Line of a formation slot: 0 keeper, 1 defence, 2 midfield, 3 attack. */
 export const lineOf = (slot: number[], i: number) => (i === 0 ? 0 : slot[1] < 330 ? 1 : slot[1] < 600 ? 2 : 3);
 
-// Pitch surfaces: rolling friction (‰ kept per tick), bounce %, run speed %, grip % (velocity response).
+// Pitch surfaces: rolling deceleration (1/SUB units per tick²; 300 is 4.1 m/s²), bounce %, run speed %, grip % (velocity response).
 export const PITCHES = [
-  { name: 'Zamarznięta', roll: 993, bounce: 62, run: 96, grip: 22 },
-  { name: 'Błotnista', roll: 972, bounce: 28, run: 86, grip: 70 },
-  { name: 'Mokra', roll: 990, bounce: 40, run: 96, grip: 55 },
-  { name: 'Miękka', roll: 981, bounce: 38, run: 95, grip: 90 },
-  { name: 'Normalna', roll: 985, bounce: 45, run: 100, grip: 100 },
-  { name: 'Sucha', roll: 987, bounce: 52, run: 100, grip: 100 },
-  { name: 'Twarda', roll: 989, bounce: 60, run: 101, grip: 100 },
+  { name: 'Zamarznięta', roll: 160, bounce: 62, run: 96, grip: 22 },
+  { name: 'Błotnista', roll: 580, bounce: 28, run: 86, grip: 70 },
+  { name: 'Mokra', roll: 220, bounce: 40, run: 96, grip: 55 },
+  { name: 'Miękka', roll: 400, bounce: 38, run: 95, grip: 90 },
+  { name: 'Normalna', roll: 300, bounce: 45, run: 100, grip: 100 },
+  { name: 'Sucha', roll: 270, bounce: 52, run: 100, grip: 100 },
+  { name: 'Twarda', roll: 240, bounce: 60, run: 101, grip: 100 },
 ];
 
 export interface TeamSetup { squad: Skills[]; lineup: number[]; tactics: number[][][]; tactic: number }
@@ -80,7 +82,11 @@ export interface Player extends Skills {
   yel: number; off: number; // yellow cards, sent off
   subbed?: boolean; // came on as a substitute
 }
-export interface Ball { x: number; y: number; z: number; vx: number; vy: number; vz: number }
+export interface Ball {
+  x: number; y: number; z: number; vx: number; vy: number; vz: number;
+  /** What a rolling or flying ball has over `x`, `y`, `vx`, `vy`, in 1/SUB units: drag must not round away. */
+  xf?: number; yf?: number; vxf?: number; vyf?: number;
+}
 export interface Goal { t: number; n: number; min: number; og: number; pen: number }
 /** A booking: team, squad number, minute; red = sent off (second = after a second yellow). */
 export interface Card { t: number; n: number; min: number; red: number; second: number }
@@ -147,6 +153,8 @@ export interface State {
   passTo?: number;
   /** Advantage (Law 5): man `i` of team `t` took down man `v`, who has just seen his side shoot; no goal, and the foul is given after all. */
   adv?: { t: number; i: number; v: number } | null;
+  /** Frame on which the ball last struck a post or the bar. */
+  frameHit?: number;
 }
 /** Language-neutral match events; the UI translates them. */
 export type EventCode = 'goal' | 'miss' | 'save' | 'parry' | 'foul' | 'free' | 'penalty' | 'yellow' | 'red' | 'throw' | 'corner' | 'goalkick' | 'half' | 'et' | 'shootout' | 'end' | 'sub' | 'offside';
@@ -157,6 +165,12 @@ export const isqrt = (n: number) => Math.floor(Math.sqrt(n));
 const dist2 = (p: { x: number; y: number }, x: number, y: number) => (p.x - x) ** 2 + (p.y - y) ** 2;
 export const atk = (s: State, t: number) => s.sides[t];
 export const ownGoalY = (s: State, t: number) => (s.sides[t] === -1 ? H : 0);
+/** Parts of a unit in the loose ball's sub-unit remainders. */
+const SUB = 256;
+/** A pass is struck to reach its man at about this speed (6 m/s); no pass is struck harder than PASS_TOP. */
+const PASS_ARRIVE = 100, PASS_TOP = 460;
+/** Off a post or the bar: the ball keeps this much of its speed (%); its move is swept in steps of at most SWEEP. */
+const FRAME_KEEP = 65, SWEEP = 128, HIT_R = BALL_R + POST_R;
 const GRAVITY = 3, REACH = 520, PASS_MAX_HOLD = 9, STRIKER = 10;
 /** How near a slide must come to take a man down: the man with the ball, any other (less, so chasing stays clean). */
 const HIT_OWNER = 500, HIT_MAN = 400;
@@ -204,6 +218,14 @@ export function vecBits(dx: number, dy: number, dead: number): number {
 
 const runSpeed = (s: State, p: Player) => div((88 + p.sp * 5) * PITCHES[s.pitch].run, 100);
 const dribbleSpeed = (s: State, p: Player) => div(runSpeed(s, p) * (80 + p.co * 2), 100);
+
+/** The speed at which a ball rolls `d` and still has `end` left. */
+const rollSpeed = (s: State, d: number, end: number) => isqrt(end * end + div(2 * PITCHES[s.pitch].roll * d, SUB));
+/** How far a ball rolling at `v` gets in `ticks`, if it does not stop first. */
+function rollDist(s: State, v: number, ticks: number): number {
+  const a = PITCHES[s.pitch].roll, t = Math.min(ticks, div(v * SUB, a));
+  return v * t - div(a * t * t, 2 * SUB);
+}
 
 export function newMatch(seed: number, setup: MatchSetup): State {
   const s: State = {
@@ -445,12 +467,13 @@ const uninvited = (s: State, t: number, i: number) => i !== s.passTo && !!(flagg
 
 /**
  * The loose ball team t played last is on its way into the goal t attacks.
- * ponytail: straight line over 1.5 s, no height or rolling friction; follow freeBall() if that misjudges.
+ * ponytail: straight line over 1.5 s, no height, bounce or frame; follow freeBall() if that misjudges.
  */
 function goalBound(s: State, t: number): boolean {
-  const b = s.ball, a = atk(s, t), v = b.vy * a;
+  const b = s.ball, a = atk(s, t), v = b.vy * a, speed = isqrt(b.vx * b.vx + b.vy * b.vy);
   const d = (ownGoalY(s, 1 - t) - b.y) * a + OUT; // left to go until the whole ball is over the line
-  return s.ownerTeam < 0 && s.lastTouch === t && s.set?.type !== 'throw' && !s.set?.indirect && v > 0 && d <= v * GOAL_BOUND
+  return s.ownerTeam < 0 && s.lastTouch === t && s.set?.type !== 'throw' && !s.set?.indirect && v > 0
+    && div(d * speed, v) <= (b.z > 0 ? speed * GOAL_BOUND : rollDist(s, speed, GOAL_BOUND))
     && Math.abs(b.x + div(b.vx * d, v) - W / 2) < GOAL_HALF;
 }
 
@@ -605,10 +628,7 @@ function deadBall(s: State) {
     // After the ball crosses a line it keeps rolling for OUT_ROLL frames before it is placed for the restart.
     if (s.phase === 'out' && s.timer > 60) freeBall(s);
     if (s.phase === 'out' && s.timer === 60) placeBall(s, s.restart!.x, s.restart!.y);
-    if (s.phase === 'goal') {
-      freeBall(s);
-      netBall(s);
-    }
+    if (s.phase === 'goal') freeBall(s);
     if (s.phase === 'shootout' || s.phase === 'kickoff') return;
     for (let t = 0; t < 2; t++) {
       s.teams[t].forEach((p, i) => {
@@ -904,7 +924,7 @@ function throwArc(aim: number | null, hold: number): [number, number] {
   const d = Math.min(aim ?? THROW_SPACE + 2 * extra, THROW_REACH + extra);
   const vz = 30 + div(d * 45, THROW_REACH), v = 2 * vz + GRAVITY;
   const ticks = div(v + isqrt(v * v + 8 * GRAVITY * HAND_Z), 2 * GRAVITY); // in the air
-  return [div(d, ticks) + (ticks >> 1), vz]; // the half makes up for the drag in freeBall
+  return [div(d * 1000, ticks * (1000 - ticks)), vz]; // 0.2% a tick of drag leaves (1000 - ticks) ‰ of the way
 }
 
 function kick(s: State, t: number, p: Player, hold: number) {
@@ -917,12 +937,12 @@ function kick(s: State, t: number, p: Player, hold: number) {
     if (q) {
       const e = (9 - p.pa) * 90;
       dx = q.x + q.ax * 20 - b.x + rnd(s, 2 * e + 1) - e; dy = q.y + q.ay * 20 - b.y + rnd(s, 2 * e + 1) - e;
-      speed = clamp(div(isqrt(dx * dx + dy * dy) * 16, 1000) + 60, 160, 430);
-    } else speed = 280;
+      speed = Math.min(rollSpeed(s, isqrt(dx * dx + dy * dy), PASS_ARRIVE), PASS_TOP);
+    } else speed = rollSpeed(s, 18 * M, 0);
     if (thrown) [speed, vz] = throwArc(q ? isqrt(dx * dx + dy * dy) : null, hold);
   } else {
     const h = Math.min(hold, 40);
-    speed = 320 + (h - PASS_MAX_HOLD) * 7 + p.sh * 5;
+    speed = 240 + (h - PASS_MAX_HOLD) * 7 + p.sh * 5;
     vz = Math.max(0, (h - 16) * 6);
     const aim = s.set?.indirect ? null : goalAim(s, t, p, b, p.sh); // no shot from an indirect free kick
     if (aim) { dx = aim[0] - b.x; dy = aim[1] - b.y; s.stats.shots[t]++; }
@@ -971,31 +991,83 @@ function dribble(s: State) {
 
 const NET_DEPTH = 2 * M;
 
-/** After a goal the ball stays in the net: the side netting, back and roof soak it up. */
-function netBall(s: State) {
+/**
+ * The net, for a ball that was at (x0, y0, z0): one that crossed the goal line between the posts and under the
+ * bar stays inside, soaked up by sides, back and roof; one that went past or over stays outside.
+ */
+function net(s: State, x0: number, y0: number, z0: number) {
   const b = s.ball, top = b.y < H / 2, line = top ? 0 : H;
-  if (top ? b.y > line : b.y < line) return; // not over the line yet
-  const back = top ? -NET_DEPTH + BALL_R : H + NET_DEPTH - BALL_R;
-  if (top ? b.y < back : b.y > back) { b.y = back; b.vy = -div(b.vy, 6); } // soft enough not to roll back out
-  const lo = W / 2 - GOAL_HALF + BALL_R, hi = W / 2 + GOAL_HALF - BALL_R;
-  if (b.x < lo || b.x > hi) { b.x = clamp(b.x, lo, hi); b.vx = -div(b.vx, 3); }
-  if (b.z > CROSSBAR - BALL_R) { b.z = CROSSBAR - BALL_R; b.vz = Math.min(b.vz, 0); }
+  const depth = top ? line - b.y : b.y - line, depth0 = top ? line - y0 : y0 - line;
+  if (depth <= 0 || depth0 > NET_DEPTH) return; // in front of the line, or coming from behind the goal
+  // Where it was: behind the line already, or else where its path crossed it.
+  const f = depth0 < 0 ? -depth0 : 0, from = (a: number, to: number) => a + div((to - a) * f, depth - depth0 || 1);
+  const xc = from(x0, b.x), zc = from(z0, b.z);
+  if (Math.abs(xc - W / 2) < GOAL_HALF && zc < CROSSBAR) {
+    const back = NET_DEPTH - BALL_R;
+    if (depth > back) { b.y = top ? -back : H + back; b.vy = -div(b.vy, 6); } // soft enough not to roll back out
+    const lo = W / 2 - GOAL_HALF + BALL_R, hi = W / 2 + GOAL_HALF - BALL_R;
+    if (b.x < lo || b.x > hi) { b.x = clamp(b.x, lo, hi); b.vx = -div(b.vx, 3); }
+    if (b.z > CROSSBAR - BALL_R) { b.z = CROSSBAR - BALL_R; b.vz = Math.min(b.vz, 0); }
+  } else if (depth > NET_DEPTH || b.z >= CROSSBAR) return;
+  else if (Math.abs(xc - W / 2) < GOAL_HALF) { b.z = CROSSBAR; b.vz = 0; } // on the roof
+  else if (Math.abs(b.x - W / 2) < GOAL_HALF + BALL_R) { // against the side netting from outside
+    b.x = W / 2 + (xc < W / 2 ? -1 : 1) * (GOAL_HALF + BALL_R); b.vx = -div(b.vx, 3);
+  }
+}
+
+/** Ball at (u, v) from the centre line of a post or bar, moving (du, dv): its new place and velocity, or null. */
+function offRound(u: number, v: number, du: number, dv: number): [number, number, number, number] | null {
+  const d2 = u * u + v * v, dot = u * du + v * dv;
+  if (d2 >= HIT_R * HIT_R || dot >= 0) return null; // clear of it, or already on its way off
+  const d = isqrt(d2) || 1, keep = (w: number) => div(w * FRAME_KEEP, 100);
+  return [div(u * (HIT_R + 1), d), div(v * (HIT_R + 1), d), keep(du - div(2 * dot * u, d2)), keep(dv - div(2 * dot * v, d2))];
+}
+
+/** The ball has moved from (x0, y0, z0): swept along that path, it bounces off the first post or bar in the way. */
+function strikeFrame(s: State, x0: number, y0: number, z0: number): boolean {
+  const b = s.ball, gy = b.y < H / 2 ? 0 : H, dx = b.x - x0, dy = b.y - y0, dz = b.z - z0;
+  if (Math.abs(y0 - gy) > HIT_R + Math.abs(dy)) return false;
+  const n = 1 + div(Math.max(Math.abs(dx), Math.abs(dy), Math.abs(dz)), SWEEP), keep = (w: number) => div(w * FRAME_KEEP, 100);
+  const bar = CROSSBAR + POST_R;
+  for (let k = 1; k <= n; k++) {
+    const x = x0 + div(dx * k, n), y = y0 + div(dy * k, n), z = z0 + div(dz * k, n);
+    const post = W / 2 + (x < W / 2 ? -1 : 1) * (GOAL_HALF + POST_R);
+    const p = z <= bar && offRound(x - post, y - gy, b.vx, b.vy);
+    const c = !p && Math.abs(x - W / 2) <= GOAL_HALF + 2 * POST_R && offRound(y - gy, z - bar, b.vy, b.vz);
+    if (!p && !c) continue;
+    if (b.vx * b.vx + b.vy * b.vy + b.vz * b.vz > 40 * 40) s.frameHit = s.frame; // no clatter from a ball resting on it
+    if (p) Object.assign(b, { x: post + p[0], y: gy + p[1], z, vx: p[2], vy: p[3], vz: keep(b.vz) });
+    else if (c) Object.assign(b, { x, y: gy + c[0], z: Math.max(0, bar + c[1]), vx: keep(b.vx), vy: c[2], vz: c[3] });
+    b.xf = b.yf = b.vxf = b.vyf = 0;
+    return true;
+  }
+  return false;
 }
 
 function freeBall(s: State) {
-  const b = s.ball, pitch = PITCHES[s.pitch];
-  b.x += b.vx; b.y += b.vy; b.z += b.vz;
+  const b = s.ball, pitch = PITCHES[s.pitch], x0 = b.x, y0 = b.y, z0 = b.z;
+  let vx = b.vx * SUB + (b.vxf ?? 0), vy = b.vy * SUB + (b.vyf ?? 0);
+  const mx = vx + (b.xf ?? 0), my = vy + (b.yf ?? 0);
+  b.x += div(mx, SUB); b.y += div(my, SUB); b.z += b.vz;
+  b.xf = mx % SUB; b.yf = my % SUB;
+  if (strikeFrame(s, x0, y0, z0)) return net(s, x0, y0, z0);
   if (b.z > 0) {
     b.vz -= GRAVITY;
-    b.vx = div(b.vx * 998, 1000); b.vy = div(b.vy * 998, 1000);
-    return;
+    vx = div(vx * 998, 1000); vy = div(vy * 998, 1000);
+  } else {
+    b.z = 0;
+    if (b.vz < 0) {
+      b.vz = -div(b.vz * pitch.bounce, 100);
+      if (b.vz < 8) b.vz = 0;
+    }
+    if (b.vz === 0) { // rolling: the same loss of speed every tick, along its path
+      const v = isqrt(vx * vx + vy * vy), left = Math.max(0, v - pitch.roll);
+      vx = div(vx * left, v || 1); vy = div(vy * left, v || 1);
+    }
   }
-  b.z = 0;
-  if (b.vz < 0) {
-    b.vz = -div(b.vz * pitch.bounce, 100);
-    if (b.vz < 8) b.vz = 0;
-  }
-  if (b.vz === 0) { b.vx = div(b.vx * pitch.roll, 1000); b.vy = div(b.vy * pitch.roll, 1000); }
+  b.vx = div(vx, SUB); b.vy = div(vy, SUB);
+  b.vxf = vx % SUB; b.vyf = vy % SUB;
+  net(s, x0, y0, z0);
 }
 
 function keeper(s: State, t: number) {
@@ -1016,7 +1088,7 @@ function keeper(s: State, t: number) {
       }
       const tx = best ? best.x + best.ax * 20 : clamp(k.x + rnd(s, 16 * M + 1) - 8 * M, 8 * M, W - 8 * M), ty = best ? best.y + best.ay * 20 : k.y + a * 42 * M;
       const dx = tx - k.x, dy = ty - k.y, d = isqrt(dx * dx + dy * dy) || 1;
-      const speed = best ? clamp(div(d * 16, 1000) + 60, 200, 480) : 400;
+      const speed = best ? clamp(rollSpeed(s, d, PASS_ARRIVE), 180, PASS_TOP) : 340;
       b.x = k.x + div(dx * 600, d); b.y = clamp(k.y + div(dy * 600, d), KEEPER_LINE, H - KEEPER_LINE); // released in front of him, not at his feet
       b.vx = div(dx * speed, d); b.vy = div(dy * speed, d); b.vz = best ? 60 : 170;
       s.ownerTeam = s.ownerIdx = -1; s.lastTouch = t; s.lastIdx = 0; k.cool = 12; s.keeperHold = 0; // just long enough not to catch his own throw
@@ -1085,7 +1157,7 @@ function keeperSave(s: State, t: number) {
   if (towardGoal && !backPass && !s.set?.indirect) onTarget(s, 1 - t);
   // He got to it before it crossed the line: the ball stays in play.
   if (gy === 0 ? b.y < KEEPER_LINE : b.y > H - KEEPER_LINE) b.y = gy === 0 ? KEEPER_LINE : H - KEEPER_LINE;
-  if (speed > 330) {
+  if (speed > 270) {
     // Parried wide, towards the nearer post and beyond, not back into the middle of the box.
     const wide = b.x >= W / 2 ? 1 : -1;
     b.vy = atk(s, t) * Math.max(140, div(Math.abs(b.vy) * 3, 10)); b.vx = wide * (160 + rnd(s, 120)) + div(b.vx, 4); b.vz = 45; // never back towards the goal
@@ -1191,7 +1263,7 @@ function contest(s: State) {
       if (offence(s, t, i)) return;
       if (o) { o.down = 30; o.fell = 1; }
       s.ownerTeam = s.ownerIdx = -1; p.played = true;
-      b.vx = div(p.fx * 260, 1000); b.vy = div(p.fy * 260, 1000); b.vz = 20;
+      b.vx = div(p.fx * 200, 1000); b.vy = div(p.fy * 200, 1000); b.vz = 20;
       s.lastTouch = t; s.lastIdx = i; p.cool = 10; s.noHands = false;
       judge(s);
     }
@@ -1238,7 +1310,7 @@ function header(s: State) {
   let dx = bi === s.controlled[bt] ? p.fx : 0, dy = bi === s.controlled[bt] ? p.fy : atk(s, bt) * 1000;
   const aim = goalAim(s, bt, { ...p, fx: dx || 0, fy: dy }, b, p.he);
   if (aim) { dx = aim[0] - b.x; dy = aim[1] - b.y; s.stats.shots[bt]++; }
-  const len = isqrt(dx * dx + dy * dy) || 1, speed = 180 + p.he * 20;
+  const len = isqrt(dx * dx + dy * dy) || 1, speed = 150 + p.he * 16;
   b.vx = div(dx * speed, len); b.vy = div(dy * speed, len); b.vz = 25;
   s.lastTouch = bt; s.lastIdx = bi; p.cool = 14; s.noHands = false;
   judge(s);

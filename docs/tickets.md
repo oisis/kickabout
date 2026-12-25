@@ -63,9 +63,9 @@ Status: approved 2026-12-25.
 
 ## Group 5: Physics (branch: feature/match-engine-3, base: e703095)
 
-- [ ] T5.1: Fix the rounding that slows the ball. Integer truncation takes at least 1 unit per tick, so a lob loses about half its speed before the first bounce instead of about 20%. Files: `src/sim.ts`, tests. Done when: measured drag matches the configured 0.2% per tick within 2%.
-- [ ] T5.2: Natural roll: steady deceleration per surface instead of a sudden stop. Pass strength is recalibrated to it. Files: `src/sim.ts`, tests. Done when: a 15 m/s pass on normal grass rolls 25-30 m, surfaces keep their order (frozen longest, muddy shortest), and a pass to a mate still arrives at a playable speed. Needs T5.1.
-- [ ] T5.3: Posts and crossbar. The ball bounces off the frame, with a sound. Files: `src/sim.ts`, `src/match.ts`, `src/audio.ts`, tests. Done when: shots at the post and the bar rebound (today they pass straight through).
+- [x] T5.1: Fix the rounding that slows the ball. Integer truncation takes at least 1 unit per tick, so a lob loses about half its speed before the first bounce instead of about 20%. Files: `src/sim.ts`, tests. Done when: measured drag matches the configured 0.2% per tick within 2%.
+- [x] T5.2: Natural roll: steady deceleration per surface instead of a sudden stop. Pass strength is recalibrated to it. Files: `src/sim.ts`, tests. Done when: a 15 m/s pass on normal grass rolls 25-30 m, surfaces keep their order (frozen longest, muddy shortest), and a pass to a mate still arrives at a playable speed. Needs T5.1.
+- [x] T5.3: Posts and crossbar. The ball bounces off the frame, with a sound. Files: `src/sim.ts`, `src/match.ts`, `src/audio.ts`, tests. Done when: shots at the post and the bar rebound (today they pass straight through).
 - [ ] T5.4: First touch. A fast ball bounces off the foot or body, depending on the control skill, instead of stopping dead. Files: `src/sim.ts`, tests. Done when: no ball faster than 15 m/s is stopped in one tick (today 216 in 10 matches), and a skilled player controls it better.
 - [ ] T5.5: Players accelerate, brake and turn with weight. Full speed in about 0.35 s, but the first movement on the next tick, so the touch controls stay quick. Files: `src/sim.ts`, `src/ai.ts`, tests. Done when: the times are tested and the manual phone test feels responsive.
 - [ ] T5.6: Players do not run through each other. Files: `src/sim.ts`, tests. Done when: overlap is under 0.5% of play and nobody gets stuck.

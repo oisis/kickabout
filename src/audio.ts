@@ -79,6 +79,19 @@ export function kick(power: number) {
   o.start(); o.stop(c.currentTime + 0.2);
 }
 
+/** The ball off a post or the bar: a short metallic clank. */
+export function post(power: number) {
+  const c = audio.sound && ac();
+  if (!c) return;
+  for (const [freq, vol] of [[520, 0.2], [1370, 0.1]]) {
+    const o = c.createOscillator(), g = c.createGain();
+    o.type = 'triangle'; o.frequency.value = freq;
+    env(c, g, vol * (0.5 + power / 2), 0.003, 0.25);
+    o.connect(g).connect(c.destination);
+    o.start(); o.stop(c.currentTime + 0.3);
+  }
+}
+
 /** Referee: one blast for a foul or kick-off, two for half-time, three for full time. */
 export function whistle(blasts = 1) {
   if (samples.whistle) {

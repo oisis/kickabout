@@ -146,6 +146,7 @@ export class MatchRun {
     if (s.ownerTeam < 0 && speed > before.speed + 80) sfx.kick(Math.min(1, speed / 500));
     if (this.wasPhase === 'kickoff' && s.phase === 'play') sfx.whistle(1);
     this.wasPhase = s.phase;
+    if (s.frameHit === s.frame) sfx.post(Math.min(1, speed / 300));
     if (s.eventFrame === s.frame && s.eventFrame !== this.lastEvent) {
       this.lastEvent = s.eventFrame;
       const e = s.event;
