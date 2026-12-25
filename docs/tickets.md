@@ -33,7 +33,7 @@ Status: approved 2026-12-25.
 - [x] T1.2: Account deleted during a club match. No reward for a user that no longer exists; the other player is still paid. Files: `server/clubs.ts`, `test/clubs.test.ts`. Done when: a test deletes one account mid-match and the match ends normally.
 - [ ] T1.3: Update vulnerable packages: `ws` to 8.23.4 or newer, `vite` past 8.3.6, and transitive `tar`, `cross-spawn`, `minimatch`, `glob`. Files: `package.json`, `package-lock.json`. Done when: `npm audit` reports 0, and the tests, build and API image smoke test pass.
 - [ ] T1.4: Type-check the server and tests in CI. New dev dependency: `@types/ws` (DefinitelyTyped, MIT, 8.18.2; types only, not shipped). Files: `tsconfig.json` or a second config, `package.json`, `.github/workflows/release.yml`, `server/server.ts`. Done when: a deliberate type error in `server/` fails the check.
-- [ ] T1.5: The service worker caches only the game's own files, never API answers, and drops old caches. Files: `public/sw.js`. Done when: offline the game starts, and "My club" reports no connection instead of old data.
+- [x] T1.5: The service worker caches only the game's own files, never API answers, and drops old caches. Files: `public/sw.js`. Done when: offline the game starts, and "My club" reports no connection instead of old data.
 
 ## Group 2: Restarts (branch: feature/match-engine-3, base: set at start)
 
