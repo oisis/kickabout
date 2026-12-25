@@ -141,7 +141,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with: { name: apk, path: apk }
-      - uses: softprops/action-gh-release@v2
-        with:
-          files: apk/kickabout.apk # fixed name: the website links to releases/latest/download/kickabout.apk
-          generate_release_notes: true
+      # GitHub's own CLI: no third-party action gets write access. The website links to
+      # releases/latest/download/kickabout.apk, so the file name is fixed.
+      - run: gh release create "$GITHUB_REF_NAME" apk/kickabout.apk --verify-tag --generate-notes -R "$GITHUB_REPOSITORY"
+        env: { GH_TOKEN: '${{ github.token }}' }
