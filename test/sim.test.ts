@@ -950,6 +950,17 @@ function toKeeper(seed: number, thrown = false, meddle?: (s: State) => void) {
   return scene;
 }
 
+test('a PASS tapped towards the own keeper reaches him: he comes out for a ball that stops short', () => {
+  for (const away of [12, 20, 28]) for (let seed = 1; seed <= 10; seed++) {
+    const { s, mate } = keeperScene(seed, W / 2, H - away * M, 0, 1000);
+    Object.assign(s, { ownerTeam: 0, ownerIdx: 3 }); Object.assign(s.ball, { x: mate.x, y: mate.y + 360 });
+    step(s, [KICK, 0]); step(s, [0, 0]);
+    for (const p of s.teams.flat()) if (p !== s.teams[0][0]) p.down = 9999; // nobody else fetches it
+    for (let f = 0; f < 400 && s.ownerTeam < 0; f++) step(s, [0, 0]);
+    assert.deepEqual([s.ownerTeam, s.ownerIdx], [0, 0], `from ${away} m, seed ${seed}`);
+  }
+});
+
 /** Opponent `p` slides at the keeper's ball from the pitch side; returns who owns it afterwards. */
 function slideAtKeeper(s: State, p: State['teams'][0][0]) {
   Object.assign(p, { x: s.ball.x, y: s.ball.y - 400, fx: 0, fy: 1000, slide: 10, down: 0, cool: 0, ta: 10 });

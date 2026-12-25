@@ -998,6 +998,8 @@ function keeper(s: State, t: number) {
   else if (dist < BOX_DEPTH && Math.abs(b.x - W / 2) < BOX_HALF) {
     tx = clamp(b.x, W / 2 - AREA_HALF, W / 2 + AREA_HALF);
     ty = gy + a * Math.max(M, Math.min(div(dist * 45, 100), 6 * M));
+    // A team-mate's pass to him often stops short: he comes out and takes it.
+    if (s.ownerTeam < 0 && s.lastTouch === t && s.passTo === 0) [tx, ty] = [b.x, b.y];
   }
   [tx, ty] = allowed(s, t, tx, ty); // at a free kick close to goal he stays on his line
   steer(k, tx, ty, runSpeed(s, k));
