@@ -1,7 +1,7 @@
 // Computer opponent: produces the same input word a human would (controls plus
 // commands), so a remote player can replace it without touching the simulation.
 // Pure: reads state only; randomness comes from a hash of the frame number.
-import { type State, type Player, W, H, M, KICK, GOAL_HALF, BOX_DEPTH, BOX_HALF, CMD_SUB, atk, ownGoalY, isqrt, vecBits, minute, cmd, lineOf, restartWaits, restartAim } from './sim.ts';
+import { type State, type Player, W, H, M, KICK, GOAL_HALF, BOX_DEPTH, BOX_HALF, CMD_SUB, atk, ownGoalY, isqrt, vecBits, minute, cmd, lineOf, restartWaits, restartAim, offsideMen } from './sim.ts';
 
 function hash(n: number): number {
   n = Math.imul(n ^ (n >>> 16), 0x45d9f3b);
@@ -12,10 +12,10 @@ function hash(n: number): number {
 const near = (p: Player, x: number, y: number, r: number) => (p.x - x) ** 2 + (p.y - y) ** 2 < r * r;
 
 function freeMateAhead(s: State, t: number, me: Player): Player | null {
-  const a = atk(s, t), opp = s.teams[1 - t];
+  const a = atk(s, t), opp = s.teams[1 - t], off = offsideMen(s, t);
   let best: Player | null = null, bestAdv = -8 * M;
-  for (const q of s.teams[t]) {
-    if (q === me || q.off) continue;
+  for (const [i, q] of s.teams[t].entries()) {
+    if (q === me || q.off || off & (1 << i)) continue;
     const dx = q.x - me.x, dy = q.y - me.y, d = isqrt(dx * dx + dy * dy);
     const adv = dy * a; // how far up the pitch the mate is
     if (d < 6 * M || d > 35 * M || adv <= bestAdv || opp.some((o) => !o.off && near(o, q.x, q.y, 4 * M))) continue;
@@ -53,7 +53,7 @@ function takeRestart(s: State, t: number): number {
   if (r.team !== t || !r.idx) return 0; // wait for the kick; a keeper releases by himself
   const me = s.teams[t][r.idx], gy = atk(s, t) === -1 ? 0 : H;
   let dx = W / 2 - me.x, dy = gy - me.y, hold = 14;
-  if (r.type !== 'free' || isqrt(dx * dx + dy * dy) >= 26 * M) {
+  if (r.type !== 'free' || r.indirect || isqrt(dx * dx + dy * dy) >= 26 * M) {
     // A corner goes to the man nearest the goal, any other restart to the nearest one.
     [dx, dy] = restartAim(s, t, me, r.type === 'corner' ? W / 2 : me.x, r.type === 'corner' ? gy : me.y);
     hold = 3;

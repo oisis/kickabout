@@ -35,5 +35,5 @@ export function setLang(l: Lang) {
 export const EVENT_TEXT: Record<EventCode, string> = {
   goal: 'GOL!', miss: 'Pudło!', save: 'Obrona!', parry: 'Parada!', foul: 'Faul', free: 'Rzut wolny', penalty: 'Rzut karny!',
   yellow: 'Żółta kartka', red: 'Czerwona kartka!', throw: 'Aut', corner: 'Rzut rożny', goalkick: 'Od bramki',
-  half: 'Przerwa', et: 'Dogrywka', shootout: 'Rzuty karne', end: 'Koniec meczu', sub: 'Zmiana',
+  half: 'Przerwa', et: 'Dogrywka', shootout: 'Rzuty karne', end: 'Koniec meczu', sub: 'Zmiana', offside: 'Spalony',
 };

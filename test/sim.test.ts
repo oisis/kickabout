@@ -1012,3 +1012,151 @@ test('forwards of a very attacking tactic hold the offside line: hardly any offs
   }
   assert.ok(receptions <= 1, `${receptions} offside receptions`);
 });
+
+/**
+ * Team 0 attacks y = 0, its man 6 holds the ball at `from`, man 10 stands at `to`; the second-last
+ * opponent is at `line`. Everybody else lies out of the way. One frame judges who is offside.
+ */
+function offsideScene({ from = 40 * M, to = 20 * M, line = 30 * M, restart = '' as '' | 'throw' | 'corner' | 'goalkick' | 'free', pk = false } = {}): State {
+  const s = newMatch(1, setup());
+  s.phase = 'play';
+  s.teams.forEach((team, t) => team.forEach((p, i) => Object.assign(p, { x: M + i * M, y: (t ? 70 : 80) * M, down: 9999 })));
+  Object.assign(s.teams[1][0], { x: W / 2, y: M, down: 0 });
+  Object.assign(s.teams[1][1], { x: W - 5 * M, y: line, down: 0 });
+  Object.assign(s.teams[0][6], { x: W / 2, y: from, fx: 0, fy: -1000, down: 0 });
+  Object.assign(s.teams[0][10], { x: W / 2, y: to, down: 0 });
+  Object.assign(s, { ownerTeam: 0, ownerIdx: 6, lastTouch: 0, lastIdx: 6, controlled: [6, 1] });
+  if (restart) s.set = { type: restart, team: 0, idx: 6, x: W / 2, y: from, wait: 0, taken: 0 };
+  if (pk) s.pk = { team: 0, idx: 6, kicked: 1, t: 0, dive: 0, wait: 0 };
+  step(s, [0, 0]);
+  return s;
+}
+
+/** The ball comes loose at a man's feet and one frame passes. */
+function ballTo(s: State, t: number, i: number) {
+  if (s.set) s.set.taken = 1;
+  const p = s.teams[t][i];
+  p.down = 0;
+  s.ownerTeam = s.ownerIdx = -1;
+  Object.assign(s.ball, { x: p.x, y: p.y, z: 0, vx: 0, vy: 0, vz: 0 });
+  step(s, [0, 0]);
+}
+
+test('offside (Law 11): a passed ball to a man beyond the line is an offence; level, own half and no touch are not', () => {
+  const s = offsideScene({ from: 32 * M });
+  step(s, [KICK, 0]);
+  for (let i = 0; i < 90 && s.phase === 'play'; i++) step(s, [0, 0]);
+  assert.equal(s.event, 'offside');
+  assert.deepEqual(s.stats.offsides, [1, 0]);
+
+  for (const o of [{ to: 30 * M }, { from: 80 * M, to: 60 * M, line: 90 * M }]) {
+    const ok = offsideScene(o);
+    ballTo(ok, 0, 10);
+    assert.deepEqual([ok.phase, ok.ownerIdx], ['play', 10], JSON.stringify(o));
+  }
+  const idle = offsideScene();
+  for (let i = 0; i < 5; i++) step(idle, [0, 0]);
+  assert.equal(idle.phase, 'play'); // standing there is no offence
+});
+
+test('offside: none straight from a throw-in, a corner or a goal kick, or at a penalty; a free kick counts', () => {
+  for (const o of [{ restart: 'throw' as const }, { restart: 'corner' as const }, { restart: 'goalkick' as const }, { pk: true }]) {
+    const s = offsideScene(o);
+    ballTo(s, 0, 10);
+    assert.equal(s.ownerIdx, 10, JSON.stringify(o));
+  }
+  const s = offsideScene({ restart: 'free' });
+  ballTo(s, 0, 10);
+  assert.equal(s.event, 'offside');
+});
+
+test('offside: a keeper\'s block leaves the judgement standing, an opponent who controls the ball ends it', () => {
+  const s = offsideScene();
+  s.teams[1][0].cool = 30; // recovering: the shot just bounces off him
+  s.ownerTeam = s.ownerIdx = -1;
+  Object.assign(s.ball, { x: W / 2, y: M + 300, z: 0, vx: 0, vy: -200, vz: 0 });
+  step(s, [0, 0]);
+  assert.deepEqual([s.lastTouch, s.lastIdx, s.ownerTeam], [1, 0, -1]);
+  ballTo(s, 0, 10);
+  assert.equal(s.event, 'offside');
+
+  const c = offsideScene();
+  ballTo(c, 1, 1);
+  assert.equal(c.ownerTeam, 1);
+  ballTo(c, 0, 10);
+  assert.deepEqual([c.phase, c.ownerTeam, c.ownerIdx], ['play', 0, 10]);
+});
+
+test('offside: an indirect free kick to the defenders where he played it; no goal straight from it', () => {
+  const restart = () => {
+    const s = offsideScene(), at = s.teams[0][10].y; // where he meets the ball
+    ballTo(s, 0, 10);
+    assert.deepEqual([s.restart?.type, s.restart?.team, s.restart?.indirect, s.restart?.x, s.restart?.y], ['free', 1, true, W / 2, at]);
+    while (s.phase === 'out') step(s, [0, 0]);
+    assert.ok(s.set?.indirect);
+    return s;
+  };
+  /** The loose ball crosses the line of team 0's goal. */
+  const intoGoal = (s: State) => {
+    s.ownerTeam = s.ownerIdx = -1;
+    s.set && (s.set.taken = 1);
+    for (const p of s.teams[0]) p.x = M;
+    Object.assign(s.ball, { x: W / 2, y: H + LINE_HALF + BALL_R + 1, z: 0, vx: 0, vy: 0, vz: 0 });
+    step(s, [0, 0]);
+  };
+  const straight = restart();
+  intoGoal(straight);
+  assert.deepEqual([straight.score, straight.restart?.type, straight.restart?.team], [[0, 0], 'goalkick', 0]);
+
+  const touched = restart();
+  touched.ownerTeam = touched.ownerIdx = -1;
+  touched.set!.taken = 1;
+  touched.lastIdx = touched.set!.idx === 9 ? 8 : 9; // a team-mate has touched it
+  Object.assign(touched.ball, { x: W / 4, y: H / 4, vx: 0, vy: 0 });
+  step(touched, [0, 0]);
+  intoGoal(touched);
+  assert.deepEqual(touched.score, [0, 1]);
+});
+
+test('the computer passes an indirect free kick close to goal instead of shooting', () => {
+  const shots = (indirect: boolean) => {
+    const s = offsideScene();
+    Object.assign(s.teams[0][6], { x: W / 2, y: 14 * M });
+    s.set = { type: 'free', team: 0, idx: 6, x: W / 2, y: 14 * M, wait: 0, taken: 0, indirect };
+    for (let i = 0; i < 100 && s.ownerTeam === 0; i++) step(s, [cpuInput(s, 0), 0]);
+    assert.equal(s.ownerTeam, -1); // kicked
+    return s.stats.shots[0];
+  };
+  assert.deepEqual([shots(false), shots(true)], [1, 0]);
+});
+
+test('offside men are left out: the pass goes to the onside man in the aim, and he takes a ball both can reach', () => {
+  const s = offsideScene();
+  Object.assign(s.teams[0][9], { x: W / 2 + 4 * M, y: 31 * M, down: 0 });
+  step(s, [KICK, 0]);
+  step(s, [0, 0]);
+  assert.ok(s.ball.vx > 0, `passed straight on, vx ${s.ball.vx}`);
+
+  const near = offsideScene();
+  Object.assign(near.teams[0][9], { x: W / 2, y: 23 * M, down: 9999 });
+  Object.assign(near.teams[1][1], { y: 22 * M }); // a new line does not undo the judgement
+  near.teams[0][9].down = 0;
+  ballTo(near, 0, 10);
+  assert.equal(near.phase, 'play');
+  assert.notEqual(near.ownerIdx, 10);
+});
+
+test('offside: the stick follows a pass aimed at a man offside, but never moves to one the ball only passes by', () => {
+  const aimed = offsideScene({ from: 32 * M });
+  step(aimed, [KICK, 0]);
+  for (let i = 0; i < 60 && aimed.phase === 'play' && aimed.controlled[0] !== 10; i++) step(aimed, [0, 0]);
+  assert.equal(aimed.controlled[0], 10);
+
+  const by = offsideScene({ from: 32 * M });
+  const mate = by.teams[0][9]; // onside, further from the ball than the man offside
+  Object.assign(mate, { x: W / 2 + 10 * M, y: 31 * M, down: 0 });
+  by.ownerTeam = by.ownerIdx = -1; by.teams[0][6].down = 9999;
+  Object.assign(by.ball, { x: W / 2 + 2 * M, y: 22 * M, z: 0, vx: 0, vy: 0, vz: 0 });
+  for (let i = 0; i < 20; i++) step(by, [0, 0]);
+  assert.equal(by.controlled[0], 9);
+});

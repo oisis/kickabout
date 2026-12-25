@@ -438,6 +438,7 @@ export function statRows(s: State): [string, string | number, string | number][]
     [t('Celne'), st.onTarget[0], st.onTarget[1]],
     [t('Rożne'), st.corners[0], st.corners[1]],
     [t('Faule'), st.fouls[0], st.fouls[1]],
+    [t('Spalone'), st.offsides?.[0] ?? 0, st.offsides?.[1] ?? 0],
     [t('Kartki ż./cz.'), `${st.yellow[0]}/${st.red[0]}`, `${st.yellow[1]}/${st.red[1]}`],
   ];
 }

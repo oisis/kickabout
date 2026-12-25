@@ -152,7 +152,7 @@ export class MatchRun {
       if (e === 'goal') { sfx.cheer(); if (s.period < 4) sfx.whistle(1); }
       else if (e === 'half' || e === 'et' || e === 'shootout') sfx.whistle(2);
       else if (e === 'end') sfx.whistle(3);
-      else if (e === 'foul' || e === 'yellow' || e === 'red' || e === 'penalty' || e === 'free') sfx.whistle(1);
+      else if (e === 'foul' || e === 'yellow' || e === 'red' || e === 'penalty' || e === 'free' || e === 'offside') sfx.whistle(1);
       else if (e === 'parry' || e === 'save' || e === 'miss') sfx.groan();
     }
     if (s.frame % 15 === 0) sfx.crowdLevel(s.phase === 'play' ? Math.max(0, 1 - Math.min(b.y, H - b.y) / (35 * 1024)) : 0.2);
