@@ -1353,3 +1353,17 @@ test('offside: only a penalty not yet kicked is exempt, not the play after it', 
   step(s, [0, 0]);
   assert.equal(s.offside, 1 << 10);
 });
+
+test('computer shoot-outs end on every pitch: the shot reaches the goal also on mud', () => {
+  for (let pitch = 0; pitch < 7; pitch++) {
+    let goals = 0, taken = 0;
+    for (let seed = 1; seed <= 6; seed++) {
+      const s = newMatch(seed * 7919, setup({ pitch, penalties: true }));
+      Object.assign(s, { period: 3, phase: 'half', timer: 2 });
+      for (let f = 0; f < 30000 && s.phase !== 'end'; f++) step(s, [cpuInput(s, 0), cpuInput(s, 1)]);
+      assert.equal(s.phase, 'end', `pitch ${pitch} seed ${seed}`);
+      goals += s.so!.goals[0] + s.so!.goals[1]; taken += s.so!.taken[0] + s.so!.taken[1];
+    }
+    assert.ok(goals > taken / 2, `pitch ${pitch}: ${goals} of ${taken}`);
+  }
+});

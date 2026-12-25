@@ -79,10 +79,10 @@ export function cpuInput(s: State, t: number): number {
 
   if (s.ownerTeam === t && s.ownerIdx === s.controlled[t]) {
     if (s.pk && !s.pk.kicked) {
-      // Penalty: pick a corner per attempt, hold for a firm low shot.
+      // Penalty: pick a corner per attempt, hold for a low shot firm enough to reach the goal on mud.
       const side = (hash((s.pk.team + 1) * 977 + s.score[0] * 31 + s.score[1] + (s.so ? s.so.taken[t] * 13 : 0)) % 3) - 1;
       const dir = vecBits(side * 6 * M, gdy, 0);
-      return s.hold[t] < 12 ? dir | KICK : dir;
+      return s.hold[t] < 18 ? dir | KICK : dir;
     }
     const shoot = gd < 18 * M || (gd < 27 * M && r < 25);
     // Releasing with no direction keeps the facing chosen on the press tick.
