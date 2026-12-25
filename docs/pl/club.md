@@ -4,7 +4,7 @@
 
 Klub online wymaga [konta](accounts.md). Salda i składy zmienia wyłącznie serwer. Zasady i ceny są w `src/economy.ts`.
 
-Aby używać klubu w aplikacji na Androida, wybierz „Połącz aplikację” na stronie konta i wpisz kod w grze, w „Mój klub (online)”. Gra w przeglądarce używa sesji strony.
+Aby używać klubu w aplikacji na Androida, wybierz „Połącz aplikację” na stronie konta i wpisz kod w grze, w „Mój klub”. Gra w przeglądarce używa sesji strony.
 
 ## Początek
 
@@ -35,7 +35,7 @@ Transakcje z klubem innego gracza, także kupno całego klubu, to oferty, które
 
 ## Sponsorzy
 
-Do klubu innego gracza możesz przelać monety, co najmniej 100 naraz. Nazwa sponsora pojawia się przed meczem i na bandach wokół boiska.
+Do klubu innego gracza możesz przelać monety, co najmniej 100 naraz. Nazwa sponsora pojawia się na bandach wokół boiska.
 
 ## Nagrody za mecze
 

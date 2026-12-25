@@ -19,16 +19,18 @@ Opierają się na tym trzy rzeczy:
 - Serwer symuluje mecze online z tych samych wejść, dla strefy kibica i nagród.
 - Najlepsze momenty i płatne mecze z komputerem są zapisane jako wejścia i odtwarzane.
 
-Zmiana symulacji musi więc zachować determinizm, a gdy zmienia przebieg meczu, wymaga nowego `SIM_VERSION`.
+Zmiana symulacji musi więc zachować determinizm, a gdy zmienia przebieg meczu, wymaga nowego `SIM_VERSION`. Od wersji 3.0.0 to numer 5. Serwer odmawia klientom z innym numerem, a najlepszych momentów nagranych z innym numerem nie da się odtworzyć.
 
 ## Pliki źródłowe
 
 | Pliki | Zawartość |
 |---|---|
 | `src/sim.ts` | symulacja meczu |
-| `src/ai.ts` | gracz komputerowy; zwraca takie samo słowo wejścia jak człowiek |
+| `src/ai.ts` | gracz komputerowy; zwraca takie samo słowo wejścia jak człowiek, razem ze zmianami |
 | `src/match.ts` | prowadzi mecz lokalnie albo online, nagrywa wejścia, odtwarza dźwięki |
-| `src/render.ts` | rysowanie na canvas |
+| `src/render.ts` | rysuje mecz na canvas: boisko, trybuny, zawodników, wynik i przyciski dotykowe; czyta stan i nigdy go nie zmienia |
+| `src/art.ts` | ikony SVG, logo i koszulki używane w menu |
+| `public/fonts/` | font Saira, zapisany lokalnie, żeby działał bez połączenia |
 | `src/input.ts` | dotyk, klawiatura i pad |
 | `src/competition.ts`, `src/career.ts` | zasady rozgrywek i kariery |
 | `src/economy.ts` | ceny i nagrody klubów, wspólne z serwerem |
@@ -47,4 +49,4 @@ Rozgrywki, kariery i ustawienia to JSON w `localStorage` przeglądarki pod klucz
 
 ## Offline
 
-Service worker (`public/sw.js`) zapisuje grę przeglądarkową przy pierwszej wizycie, więc mecze z komputerem działają bez połączenia. Odpowiedzi API nigdy nie zapisuje.
+Service worker (`public/sw.js`) zapisuje grę przeglądarkową z fontami przy pierwszej wizycie, więc mecze z komputerem działają bez połączenia. Dźwięki zapisuje przy pierwszym odtworzeniu. Odpowiedzi API nigdy nie zapisuje.

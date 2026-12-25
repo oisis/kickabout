@@ -24,6 +24,7 @@ A top-down arcade football game, 11 against 11, for Android and the browser. It 
 ## What is in the game
 
 - Friendly matches against the computer, a friend on the same device or an opponent online
+- Offside, fouls and cards, substitutions, extra time and penalty shoot-outs
 - Leagues, cups and tournaments, ready-made or your own, and a 20-season career
 - An online club with a transfer market, prize money and sponsors
 - 384 fictional clubs in 8 countries and 40 national teams

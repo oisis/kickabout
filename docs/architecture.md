@@ -19,16 +19,18 @@ Three features depend on this:
 - The server simulates online matches from the same inputs, for the fan zone and for prize money.
 - Highlights and paid matches against the computer are stored as inputs and replayed.
 
-A change to the simulation must therefore stay deterministic, and it needs a new `SIM_VERSION` when it changes the outcome of a match.
+A change to the simulation must therefore stay deterministic, and it needs a new `SIM_VERSION` when it changes the outcome of a match. The number is 5 since version 3.0.0. The server refuses clients with another number, and highlights recorded with another number cannot be played.
 
 ## Source files
 
 | Files | Contents |
 |---|---|
 | `src/sim.ts` | match simulation |
-| `src/ai.ts` | the computer player; it returns the same input word as a human player |
+| `src/ai.ts` | the computer player; it returns the same input word as a human player, substitutions included |
 | `src/match.ts` | runs a match locally or online, records inputs, plays sounds |
-| `src/render.ts` | drawing on the canvas |
+| `src/render.ts` | draws the match on the canvas: pitch, crowd, players, scoreboard and touch buttons; reads the state and never changes it |
+| `src/art.ts` | SVG icons, the logo and the shirts used in the menus |
+| `public/fonts/` | the Saira font, stored locally so that it works offline |
 | `src/input.ts` | touch, keyboard and gamepad |
 | `src/competition.ts`, `src/career.ts` | rules of competitions and the career |
 | `src/economy.ts` | club prices and prize money, shared with the server |
@@ -47,4 +49,4 @@ Competitions, careers and settings are JSON in the browser's `localStorage` unde
 
 ## Offline
 
-A service worker (`public/sw.js`) stores the browser game during the first visit, so matches against the computer work without a connection. It never stores answers from the API.
+A service worker (`public/sw.js`) stores the browser game during the first visit, with its fonts, so matches against the computer work without a connection. Sounds are stored when they are first played. It never stores answers from the API.

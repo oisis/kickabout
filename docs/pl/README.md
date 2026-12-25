@@ -24,6 +24,7 @@ Zręcznościowa piłka nożna z widokiem z góry, 11 na 11, na Androida i w prze
 ## Co jest w grze
 
 - Mecze towarzyskie z komputerem, ze znajomym na jednym urządzeniu i z rywalem online
+- Spalone, faule i kartki, zmiany, dogrywka i rzuty karne
 - Ligi, puchary i turnieje, gotowe albo własne, oraz kariera na 20 sezonów
 - Klub online z rynkiem transferowym, nagrodami i sponsorami
 - 384 fikcyjne kluby z 8 krajów i 40 reprezentacji

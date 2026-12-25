@@ -6,12 +6,16 @@
 
 | | Ruch | Podanie | Strzał |
 |---|---|---|---|
-| Dotyk | drążek po lewej | przycisk PODANIE | przycisk STRZAŁ |
+| Dotyk | drążek po lewej | PODANIE: biały przycisk ze strzałką | STRZAŁ: żółty przycisk z bramką |
 | Klawiatura, gracz 1 | strzałki | spacja lub Enter | M, prawy Ctrl lub prawy Shift |
 | Klawiatura, gracz 2 | W, A, S, D | F | G, lewy Ctrl lub lewy Shift |
 | Pad | drążek lub krzyżak | A | B lub X |
 
-Im dłużej trzymasz STRZAŁ, tym mocniejszy strzał. Bez piłki oba przyciski robią wślizg. Escape, P albo Start włącza pauzę. Gdy gra jedna osoba, działają oba zestawy klawiszy.
+Im dłużej trzymasz STRZAŁ, tym mocniejszy i wyższy strzał. Bez piłki oba przyciski robią wślizg. Pauzę włącza przycisk w prawym górnym rogu, Escape, P albo Start. Gdy gra jedna osoba, działają oba zestawy klawiszy.
+
+Pierścień i trójkąt oznaczają zawodnika, którym sterujesz. Gdy masz piłkę, przerywany pierścień pokazuje kolegę, do którego poszłoby podanie.
+
+Przy rozpoczęciu gry, rzucie wolnym, rożnym i aucie drążek celuje, a strzałka pokazuje kierunek. PODANIE zagrywa krótko, STRZAŁ kopie albo rzuca dalej. Gdy nic nie zrobisz przez 5 sekund, piłka zostanie podana za Ciebie. Rzut karny to zawsze strzał, a po 10 sekundach zawodnik strzela sam. Rzuty od bramki bramkarz wykonuje sam.
 
 Przez 0,4 s po kopnięciu drążek nadal wpływa na piłkę: w bok ją podkręca, do tyłu podnosi, a do przodu obniża.
 
@@ -19,13 +23,69 @@ Gra działa w pionie i w poziomie.
 
 ## Mecz
 
-- Mecz trwa 5, 10, 15 albo 20 minut. Po przerwie drużyny zmieniają strony. Dogrywka i seria rzutów karnych są opcjonalne.
+- Mecz trwa 5, 10, 15 albo 20 minut. Po przerwie drużyny zmieniają strony.
+- W meczach towarzyskich i online dogrywka i seria rzutów karnych są opcjonalne.
 - Umiejętności zawodników to podania, strzały, główki, odbiór, kontrola, szybkość i gra w bramce.
 - Jest 9 formacji, a własne taktyki możesz narysować.
+- Gole zapisują się jako najlepsze momenty, które można odtwarzać. W przeglądarce można je też wyeksportować do pliku i zaimportować. Momenty z wersji o innych zasadach meczu zostają na liście, ale nie da się ich odtworzyć.
+
+Koledzy, którymi nie sterujesz, poruszają się sami: trzymają ustawienie z Twojej taktyki, idą za grą i pilnują spalonego. Drużynę komputera obowiązują te same zasady i to samo sterowanie co Ciebie, a zmiany robi sama.
+
+## Zasady meczu
+
+### Wznowienia gry
+
+- Przy rozpoczęciu gry, aucie, rzucie wolnym i rożnym wykonawca zagrywa piłkę raz. Nie może jej dotknąć ponownie, dopóki nie zrobi tego inny zawodnik, więc nikt nie ucieka z piłką ze środka boiska.
+- Rywale stoją co najmniej 9,15 m od piłki przy rozpoczęciu gry i rzucie wolnym (przy wolnym mogą też stać na własnej linii bramkowej), 9,15 m od łuku przy rożnym i 2 m przy aucie. Przy rzucie od bramki i rzucie wolnym z własnego pola karnego obrońców czekają poza polem karnym.
+- Zegar stoi, dopóki piłka nie zostanie kopnięta.
+- Bezpośrednio z autu ani z rzutu wolnego pośredniego nie można strzelić gola.
+- Piłka jest poza boiskiem albo w bramce dopiero wtedy, gdy cała minie linię.
+
+### Spalony i podanie do bramkarza
+
+- Spalony jest wtedy, gdy zawodnik był na pozycji spalonej w chwili zagrania kolegi, a potem sam zagra piłkę. Rywale dostają rzut wolny pośredni. Linia na boisku pokazuje, gdzie zaczynał się spalony.
+- Nie ma spalonego na własnej połowie ani bezpośrednio z autu, rzutu rożnego i rzutu od bramki.
+- Gdy kolega kopnie piłkę do bramkarza albo wrzuci ją z autu, bramkarz musi zagrać nogami, a rywale mogą go atakować. Piłkę zagraną głową może złapać.
+
+### Faule i kartki
+
+- Faulem jest wślizg w zawodnika bez piłki albo w bramkarza, który trzyma piłkę w rękach. Faulem jest też spóźniony wślizg w zawodnika z piłką. W polu karnym oznacza to rzut karny.
+- Faul od razu przerywa grę, z jednym wyjątkiem: gdy piłka już leci do bramki, sędzia czeka. Gol się liczy, a jeśli nie padnie, jest faul.
+- Za przerwanie czystej okazji jest czerwona kartka poza polem karnym, a w polu karnym żółta i rzut karny. Za inne faule czasem jest żółta kartka, a bardzo rzadko czerwona. Druga żółta kartka to czerwona.
+- Za wykluczonego zawodnika nikt nie wchodzi. Drużyna, która ma mniej niż 7 zawodników, przegrywa mecz 0:3 albo aktualnym wynikiem, jeśli jest gorszy.
+
+### Zmiany
+
+<img src="../screenshots/android-7-substitutions.png" alt="Zmiany na widoku boiska" width="240">
+
 - Każda drużyna ma 5 zmian w 3 przerwach w grze. Zmiany w przerwie między połowami nie zużywają takiej przerwy. Dogrywka daje jedną zmianę i jedną przerwę więcej.
-- Są faule, kartki, rzuty wolne i karne.
-- Siedem rodzajów murawy (zamarznięta, błotnista, mokra, miękka, normalna, sucha i twarda) wpływa na toczenie i odbicia piłki oraz na bieg i zwrotność zawodników. Murawa może też być losowa albo zależeć od pory roku.
-- Gole zapisują się jako najlepsze momenty, które można odtwarzać. W przeglądarce można je też wyeksportować do pliku i zaimportować.
+- Włącz pauzę, otwórz „Zmiany i taktyka”, dotknij zawodnika na boisku, potem rezerwowego, i zatwierdź.
+- Zmiany są tylko wtedy, gdy gra stoi. Zmiana zgłoszona w trakcie gry czeka na najbliższą przerwę i do tego czasu możesz ją cofnąć.
+- Przed serią rzutów karnych i w jej trakcie nie ma zmian, a zawodnik, który zszedł, nie może wrócić.
+
+### Rzuty karne
+
+- Do chwili strzału z rzutu karnego w polu karnym mogą być tylko wykonawca i bramkarz. Przerwa i koniec meczu czekają, aż rzut karny się zakończy.
+- W serii rzutów karnych obie drużyny mają tylu samo wykonawców. Drużyna z większą liczbą zawodników pomija najsłabszych strzelców, ale nigdy bramkarza.
+- Najlepsi strzelają pierwsi. Każdy, także bramkarz, strzela raz, zanim ktoś strzeli drugi raz. Po pięciu strzałach z każdej strony decyduje pierwsza różnica.
+
+### Mecze pucharowe
+
+- Nierozstrzygnięty mecz pucharowy zawsze kończy się rzutami karnymi. We własnych rozgrywkach możesz wyłączyć poprzedzającą je dogrywkę.
+- W dwumeczu liczą się gole z obu spotkań. Zasada bramek na wyjeździe jest wyłączona, chyba że ją włączysz.
+
+### Czego nie ma
+
+- Zagrania ręką, rzutu sędziowskiego, wideoweryfikacji i korzyści, poza strzałem opisanym wyżej.
+- Spalonego dla zawodnika, który nie dotyka piłki.
+- Zawieszeń za kartki: w następnym meczu może zagrać każdy.
+- Bezpośrednich meczów w tabelach grup. Przy równej liczbie punktów decyduje różnica bramek, potem liczba goli.
+
+## Piłka i murawa
+
+Siedem rodzajów murawy (zamarznięta, błotnista, mokra, miękka, normalna, sucha i twarda) wpływa na to, jak daleko toczy się piłka, jak się odbija oraz jak szybko zawodnicy biegają i skręcają. Murawa może też być losowa albo zależeć od pory roku.
+
+Szybką piłkę trudno zatrzymać w miejscu: im lepsza kontrola zawodnika, tym bliżej niego zostaje. W dryblingu zawodnik wypuszcza ją przed siebie, tym dalej, im szybciej biegnie. Do pełnej szybkości rozpędza się przez chwilę, a zawodnicy nie przebiegają przez siebie. Piłka odbija się od słupków i poprzeczki.
 
 ## Tryby
 

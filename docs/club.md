@@ -4,7 +4,7 @@
 
 An online club needs an [account](accounts.md). Only the server changes balances and squads. The rules and prices are in `src/economy.ts`.
 
-To use your club in the Android app, choose "Connect the app" on the account page and enter the code in the game under "My club (online)". The browser game uses your website session.
+To use your club in the Android app, choose "Connect the app" on the account page and enter the code in the game under "My club". The browser game uses your website session.
 
 ## Starting
 
@@ -35,7 +35,7 @@ Deals with another player's club, including buying the whole club, are offers th
 
 ## Sponsors
 
-You can send coins to another player's club, 100 or more at a time. The sponsor's name appears before the match and on the boards around the pitch.
+You can send coins to another player's club, 100 or more at a time. The sponsor's name appears on the boards around the pitch.
 
 ## Prize money
 

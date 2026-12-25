@@ -12,6 +12,10 @@ There are three ways to start a match:
 
 The room's creator sets the pitch and the rules. In a quick match it is the player who waited first. If the players chose different match lengths, the server draws one of the two. Controls have a fixed delay of 100 ms so that both devices stay in step.
 
+## Game version
+
+Both players and the server need the same version of the match simulation. Version 3.0.0 changes it, so older apps have to be updated: the server refuses them with a request to update the game. This applies to online matches, the fan zone and prize matches of an [online club](club.md). In the browser, reload the page to get the new version. Matches against the computer do not need an update.
+
 ## Fan zone
 
 `/kibic.html` on the website lists the online matches being played, with the teams, score, minute, type of match and number of viewers. Clicking a match opens it in the game (`/play/?watch=<id>`). Viewers can switch between matches and share a link to one.

@@ -12,6 +12,10 @@ Mecz zaczniesz na trzy sposoby:
 
 Murawę i zasady ustala założyciel pokoju, a w szybkiej grze gracz, który czekał pierwszy. Gdy gracze wybrali różne długości meczu, serwer losuje jedną z nich. Sterowanie ma stałe opóźnienie 100 ms, dzięki któremu oba urządzenia grają równo.
 
+## Wersja gry
+
+Obaj gracze i serwer muszą mieć tę samą wersję symulacji meczu. Wersja 3.0.0 ją zmienia, więc starsze aplikacje trzeba zaktualizować: serwer odmawia im i prosi o aktualizację gry. Dotyczy to meczów online, strefy kibica i meczów o nagrodę w [klubie online](club.md). W przeglądarce odśwież stronę, aby dostać nową wersję. Mecze z komputerem nie wymagają aktualizacji.
+
 ## Strefa kibica
 
 `/kibic.html` na stronie pokazuje trwające mecze online: drużyny, wynik, minutę, rodzaj meczu i liczbę oglądających. Kliknięcie meczu otwiera go w grze (`/play/?watch=<id>`). Mecze można przełączać, a link do meczu wysłać innym.
