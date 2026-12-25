@@ -66,12 +66,12 @@ Status: approved 2026-12-25.
 - [x] T5.1: Fix the rounding that slows the ball. Integer truncation takes at least 1 unit per tick, so a lob loses about half its speed before the first bounce instead of about 20%. Files: `src/sim.ts`, tests. Done when: measured drag matches the configured 0.2% per tick within 2%.
 - [x] T5.2: Natural roll: steady deceleration per surface instead of a sudden stop. Pass strength is recalibrated to it. Files: `src/sim.ts`, tests. Done when: a 15 m/s pass on normal grass rolls 25-30 m, surfaces keep their order (frozen longest, muddy shortest), and a pass to a mate still arrives at a playable speed. Needs T5.1.
 - [x] T5.3: Posts and crossbar. The ball bounces off the frame, with a sound. Files: `src/sim.ts`, `src/match.ts`, `src/audio.ts`, tests. Done when: shots at the post and the bar rebound (today they pass straight through).
-- [ ] T5.4: First touch. A fast ball bounces off the foot or body, depending on the control skill, instead of stopping dead. Files: `src/sim.ts`, tests. Done when: no ball faster than 15 m/s is stopped in one tick (today 216 in 10 matches), and a skilled player controls it better.
-- [ ] T5.5: Players accelerate, brake and turn with weight. Full speed in about 0.35 s, but the first movement on the next tick, so the touch controls stay quick. Files: `src/sim.ts`, `src/ai.ts`, tests. Done when: the times are tested and the manual phone test feels responsive.
-- [ ] T5.6: Players do not run through each other. Files: `src/sim.ts`, tests. Done when: overlap is under 0.5% of play and nobody gets stuck.
-- [ ] T5.7: Dribbling with visible touches: the ball rolls ahead of the foot, further at speed and with weaker control. Files: `src/sim.ts`, tests. Done when: the distance grows with speed, and CPU goals per match stay between 1.2 and 2.5.
+- [x] T5.4: First touch. A fast ball bounces off the foot or body, depending on the control skill, instead of stopping dead. Files: `src/sim.ts`, tests. Done when: no ball faster than 15 m/s is stopped in one tick (today 216 in 10 matches), and a skilled player controls it better.
+- [x] T5.5: Players accelerate, brake and turn with weight. Full speed in about 0.35 s, but the first movement on the next tick, so the touch controls stay quick. Files: `src/sim.ts`, `src/ai.ts`, tests. Done when: the times are tested and the manual phone test feels responsive.
+- [x] T5.6: Players do not run through each other. Files: `src/sim.ts`, tests. Done when: overlap is under 0.5% of play and nobody gets stuck.
+- [x] T5.7: Dribbling with visible touches: the ball rolls ahead of the foot, further at speed and with weaker control. Files: `src/sim.ts`, tests. Done when: the distance grows with speed, and CPU goals per match stay between 1.2 and 2.5.
 
-## Group 6: AI (branch: feature/match-engine-3)
+## Group 6: AI (branch: feature/match-engine-3, base: 78551c2)
 
 - [ ] T6.1: Defensive line. Centre-backs stay in front of the keeper, step up when the ball is far away and drop goal-side when it comes closer. The cause today: near our goal the formula in `home()` places them 3 m from the line while the keeper comes out up to 6 m. Files: `src/sim.ts`, tests. Done when: with the ball within 35 m a centre-back is behind the keeper in 0% of play (goal-line scrambles excepted) and in the goal area under 20%.
 - [ ] T6.2: Marking. Defenders pick up attackers near the goal, each a different one, on the goal side. Files: `src/sim.ts`, tests. Done when: unmarked attackers within 25 m drop from 55.9% to under 30%. Needs T6.1.
