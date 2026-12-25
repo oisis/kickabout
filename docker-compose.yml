@@ -1,5 +1,5 @@
 # Local stack: website on http://localhost:8080 (game at /play/), API behind it.
-# OAuth: put GOOGLE_CLIENT_ID/SECRET and GITHUB_CLIENT_ID/SECRET in .env (see README).
+# OAuth: put GOOGLE_CLIENT_ID/SECRET and GITHUB_CLIENT_ID/SECRET in .env (see docs/accounts.md).
 services:
   api:
     build: { context: ., dockerfile: docker/api.Dockerfile }
