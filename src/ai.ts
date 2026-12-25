@@ -33,7 +33,6 @@ const ability = (p: Skills) => p.pa + p.sh + p.he + p.ta + p.co + p.sp;
 function substitution(s: State, t: number): number {
   const m = minute(s);
   if (m < 60 || s.subsLeft[t] <= (m < 75 ? 3 : 1) || !stoppage(s) || noMoreSubs(s) || !subAllowed(s, t)) return 0;
-  if (s.phase === 'goal') return 0; // at the kick-off: the 'sub' label would cover 'GOL!'
   const shape = s.tactics[t][s.tactic[t]];
   let best = 0, gain = -Infinity;
   s.teams[t].forEach((p, i) => {
@@ -93,12 +92,21 @@ export function cpuInput(s: State, t: number, subs = true): number {
       const dir = vecBits(side * 6 * M, gdy, 0);
       return s.hold[t] < 18 ? dir | KICK : dir;
     }
-    const shoot = gd < 23 * M || (gd < 32 * M && r < 60);
+    const wide = Math.abs(gdx), deep = Math.abs(gdy);
+    // Shots from in front of goal; from the wing near the goal line the ball is crossed into the area.
+    const shoot = (gd < 18 * M && wide < deep + 6 * M) || (gd < 30 * M && wide < 14 * M && r < 10);
+    const cross = !shoot && wide > 13 * M && deep < 20 * M;
+    const aim = cross ? vecBits(gdx, gdy - a * 9 * M, 0) : vecBits(gdx, gdy, 0);
     // Releasing with no direction keeps the facing chosen on the press tick.
-    if (held) return shoot && s.hold[t] < 13 ? vecBits(gdx, gdy, 0) | KICK : 0;
-    if (shoot) return vecBits(gdx, gdy, 0) | KICK;
-    const threat = s.teams[1 - t].find((o) => !o.off && near(o, me.x, me.y, 6 * M) && (o.y - me.y) * a > -M);
-    if (threat || r < 40) {
+    if (held) return (shoot && s.hold[t] < 13) || (cross && s.hold[t] < 20) ? aim | KICK : 0;
+    if (shoot || (cross && r < 150)) return aim | KICK;
+    let close = 0, threat: Player | null = null;
+    for (const o of s.teams[1 - t]) {
+      if (o.off || !near(o, me.x, me.y, 7 * M) || (o.y - me.y) * a <= -M) continue;
+      close++;
+      if (!threat && near(o, me.x, me.y, 6 * M)) threat = o;
+    }
+    if (threat || close > 1 || r < 40) {
       const q = freeMateAhead(s, t, me);
       if (q) return vecBits(q.x - me.x, q.y - me.y, 0) | KICK;
     }
@@ -115,6 +123,8 @@ export function cpuInput(s: State, t: number, subs = true): number {
   const inOwnBox = Math.abs(b.y - og) < BOX_DEPTH && Math.abs(b.x - W / 2) < BOX_HALF;
   // No slide with another of theirs in the way: taking him down is a foul.
   const inWay = () => s.teams[1 - t].some((o, i) => i !== s.ownerIdx && !o.off && !o.down && near(o, (me.x + b.x) / 2, (me.y + b.y) / 2, 1500));
-  if (s.ownerTeam === 1 - t && (s.ownerIdx > 0 || s.noHands) && near(me, b.x, b.y, 2250) && r < (inOwnBox ? 6 : 22) && !inWay()) bits |= KICK;
+  // Nor at the last man's chance: bringing him down with nobody behind is a sending-off.
+  const covered = () => s.teams[t].some((q, i) => i > 0 && q !== me && !q.off && (q.y - b.y) * a < 0);
+  if (s.ownerTeam === 1 - t && (s.ownerIdx > 0 || s.noHands) && near(me, b.x, b.y, 2250) && r < (inOwnBox ? 6 : 22) && !inWay() && covered()) bits |= KICK;
   return bits;
 }

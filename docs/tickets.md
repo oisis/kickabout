@@ -73,11 +73,11 @@ Status: approved 2026-12-25.
 
 ## Group 6: AI (branch: feature/match-engine-3, base: 78551c2)
 
-- [ ] T6.1: Defensive line. Centre-backs stay in front of the keeper, step up when the ball is far away and drop goal-side when it comes closer. The cause today: near our goal the formula in `home()` places them 3 m from the line while the keeper comes out up to 6 m. Files: `src/sim.ts`, tests. Done when: with the ball within 35 m a centre-back is behind the keeper in 0% of play (goal-line scrambles excepted) and in the goal area under 20%.
-- [ ] T6.2: Marking. Defenders pick up attackers near the goal, each a different one, on the goal side. Files: `src/sim.ts`, tests. Done when: unmarked attackers within 25 m drop from 55.9% to under 30%. Needs T6.1.
-- [ ] T6.3: Pressing with cover. One player presses, the second covers the pass or the way to goal instead of both chasing the ball. Files: `src/sim.ts`, tests. Done when: a test shows the second player goal-side of the ball.
-- [ ] T6.4: Support in attack. Team-mates move into free space and make runs, within T3.3's offside line. Files: `src/sim.ts`, `src/ai.ts`, tests. Done when: the ball holder has a free team-mate within 25 m in at least 80% of possession (baseline measured first).
-- [ ] T6.5: Balance after groups 2-6. Files: constants in `src/sim.ts`, `src/ai.ts`. Done when: over 200 CPU matches there are 1.2-2.5 goals per 5-minute match, the stronger team wins more often, and no match hangs.
+- [x] T6.1: Defensive line. Centre-backs stay in front of the keeper, step up when the ball is far away and drop goal-side when it comes closer. The cause today: near our goal the formula in `home()` places them 3 m from the line while the keeper comes out up to 6 m. Files: `src/sim.ts`, tests. Done when: with the ball within 35 m a centre-back is behind the keeper in 0% of play (goal-line scrambles excepted) and in the goal area under 20%.
+- [x] T6.2: Marking. Defenders pick up attackers near the goal, each a different one, on the goal side. Files: `src/sim.ts`, tests. Done when: unmarked attackers within 25 m drop from 55.9% to under 30%. Needs T6.1.
+- [x] T6.3: Pressing with cover. One player presses, the second covers the pass or the way to goal instead of both chasing the ball. Files: `src/sim.ts`, tests. Done when: a test shows the second player goal-side of the ball.
+- [x] T6.4: Support in attack. Team-mates move into free space and make runs, within T3.3's offside line. Files: `src/sim.ts`, `src/ai.ts`, tests. Done when: the ball holder has a free team-mate within 25 m in at least 80% of possession (baseline measured first).
+- [x] T6.5: Balance after groups 2-6. Files: constants in `src/sim.ts`, `src/ai.ts`. Done when: over 200 CPU matches there are 1.2-2.5 goals per 5-minute match, the stronger team wins more often, and no match hangs.
 
 ## Group 7: Mobile look and menu (branch: feature/match-engine-3, base: 3b0d414^)
 

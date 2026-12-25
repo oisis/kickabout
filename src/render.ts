@@ -2,7 +2,7 @@
 // Reads state only; camera smoothing lives here and never feeds back into the sim.
 import {
   type State, type Player, W, H, M, GOAL_HALF, CROSSBAR, BOX_HALF, BOX_DEPTH,
-  AREA_HALF, AREA_DEPTH, CIRCLE_R, PEN_SPOT, LINE_HALF, minute, restartWaits, passTarget, offsideLine,
+  AREA_HALF, AREA_DEPTH, CIRCLE_R, PEN_SPOT, LINE_HALF, minute, restartWaits, passTarget,
 } from './sim.ts';
 import { type Controls, STICK_R, PAUSE_BTN, MIC_BTN, SHOT_BTN, PASS_BTN, inset, place } from './input.ts';
 import type { MatchInfo } from './store.ts';
@@ -20,8 +20,6 @@ const XC = '"Saira XC", "Arial Narrow", sans-serif', SC = '"Saira SC", "Arial Na
 // Canvas text does not ask for a web font by itself.
 for (const font of [`800 20px ${XC}`, `600 20px ${SC}`]) globalThis.document?.fonts?.load(font, 'Aą').catch(() => {});
 const cam = { x: W / 2, y: H / 2 };
-/** The offside line as it stood when the ball was last played, shown after the whistle. */
-const offside = { key: -1, y: 0 };
 
 /** Metres of pitch shown top to bottom [portrait, landscape] per camera option: far, normal, close. */
 export const ZOOM = [[44, 24], [36, 21], [30, 18]];
@@ -123,13 +121,8 @@ function restartArrow(ctx: CanvasRenderingContext2D, s: State, view: View) {
 
 /** After an offside whistle: the offside line and the shaded ground beyond it, for 1.5 s. */
 function offsideMark(ctx: CanvasRenderingContext2D, s: State, [left, top, right, bottom]: Rect, age: number) {
-  const shown = s.event === 'offside' && age < 90;
-  const key = s.lastTouch * 32 + s.lastIdx;
-  if (!shown && s.offside && s.offsideTeam === s.lastTouch && (s.ownerTeam >= 0 || key !== offside.key)) {
-    Object.assign(offside, { key, y: offsideLine(s, s.lastTouch) });
-  }
-  if (!shown) return;
-  const y = offside.y, up = s.sides[s.offsideTeam ?? 0] === -1;
+  if (s.event !== 'offside' || age >= 90 || !s.offsideCall) return;
+  const { team, y } = s.offsideCall, up = s.sides[team] === -1;
   ctx.fillStyle = 'rgba(11,31,23,0.16)';
   ctx.fillRect(left, up ? top : y, right - left, up ? y - top : bottom - y);
   ctx.beginPath(); ctx.moveTo(left, y); ctx.lineTo(right, y);
@@ -427,8 +420,8 @@ function lying(ctx: CanvasRenderingContext2D, p: Player, k: Look, feetFirst: boo
   headAt(at(-23, 26 - Math.abs(dy) * 4), dx < 0 ? -1 : 1);
 }
 
-/** The man with the ball at his feet, or null. */
-const dribbler = (s: State) => (s.ownerTeam >= 0 && !inHands(s) ? s.teams[s.ownerTeam][s.ownerIdx] : null);
+/** The man running with the ball at his feet, or null: a ball waiting for its kick is drawn on its spot. */
+const dribbler = (s: State) => (s.ownerTeam >= 0 && !restartWaits(s) && !(s.pk && !s.pk.kicked) ? s.teams[s.ownerTeam][s.ownerIdx] : null);
 
 /** A dribbled ball level with his feet or nearer the viewer is drawn over its owner, not under him. */
 function ballDepth(s: State) {
@@ -567,7 +560,7 @@ function hud(ctx: CanvasRenderingContext2D, s: State, info: MatchInfo, cw: numbe
 }
 
 /** Events worth a word: the others (miss, save, throw, corner, goal kick) are plain to see. */
-const LABELLED = ['foul', 'penalty', 'yellow', 'red', 'offside', 'sub', 'et', 'shootout', 'half', 'end'];
+const LABELLED = ['foul', 'free', 'penalty', 'yellow', 'red', 'offside', 'sub', 'et', 'shootout', 'half', 'end'];
 
 /** For 1.5 s after an event: one word under the scoreboard, or a big "GOL!" high on the screen. */
 function eventLabel(ctx: CanvasRenderingContext2D, s: State, cw: number, ch: number, left: number, below: number) {

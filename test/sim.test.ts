@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { newMatch, step, cmd, W, H, M, CIRCLE_R, PEN_SPOT, BALL_R, LINE_HALF, BOX_HALF, BOX_DEPTH, GOAL_HALF, CROSSBAR, POST_R, KICK, UP, DOWN, LEFT, RIGHT, CMD_PAUSE, CMD_SUB, offsideLine, stoppage, minute, type State, type Ball, type MatchSetup } from '../src/sim.ts';
+import { newMatch, step, cmd, W, H, M, CIRCLE_R, PEN_SPOT, BALL_R, LINE_HALF, BOX_HALF, BOX_DEPTH, GOAL_HALF, CROSSBAR, POST_R, KICK, UP, DOWN, LEFT, RIGHT, CMD_PAUSE, CMD_SUB, offsideLine, vecBits, lineOf, stoppage, minute, type State, type Ball, type MatchSetup } from '../src/sim.ts';
 import { cpuInput } from '../src/ai.ts';
 import { TEAMS, teamSetup } from '../src/data.ts';
 import type { MatchRun } from '../src/match.ts';
@@ -159,7 +159,7 @@ test('a change asked for in open play waits for the next stoppage; the waiting o
   toStoppage(s);
   noSubs(s);
   assert.deepEqual([s.teams[0][3].n, s.teams[0][4].n], [pairs[0][1], pairs[1][1]]);
-  assert.deepEqual([s.pending, s.subsLeft[0], s.subWindows[0], s.event], [undefined, 3, 2, 'sub']);
+  assert.deepEqual([s.pending, s.subsLeft[0], s.subWindows[0], s.event], [undefined, 3, 2, 'free']); // the whistle's label stays
 });
 
 test('the same choice again takes a waiting change back', () => {
@@ -454,7 +454,14 @@ test('at every restart the ball and clock stand until the kick, and the taker ma
   for (let seed = 1; seed <= 200; seed++) {
     const s = newMatch(seed, setup());
     let taker: { type: string; t: number; i: number; x: number; y: number; tick: number; kicked: boolean; cool: number } | null = null;
+    let wide = seed % 20 !== 0; // shots wide are too rare to rely on: some matches are given one
     while (s.phase !== 'end') {
+      if (!wide && s.phase === 'play' && !s.set && !s.pk && s.tick > 600) {
+        const t = s.lastTouch, y = goalLine(s, 1 - t);
+        Object.assign(s, { ownerTeam: -1, ownerIdx: -1 });
+        Object.assign(s.ball, { x: W / 4, y: y ? y + M : -M, z: 0, vx: 0, vy: 0, vz: 0 });
+        wide = true;
+      }
       const before = s.phase, type = s.restart?.type ?? 'kickoff';
       step(s, [cpuInput(s, 0), cpuInput(s, 1)]);
       if ((before === 'kickoff' || before === 'out') && s.phase === 'play') {
@@ -1674,11 +1681,20 @@ test('a penalty off the post: the taker may not score the rebound; in the shoot-
   while (wide.s.phase === 'play') step(wide.s, [0, 0]);
   assert.equal(wide.s.event, 'miss');
   while (wide.s.phase === 'goal') { assert.ok(wide.s.ball.y > 0 || Math.abs(wide.s.ball.x - W / 2) >= GOAL_HALF, 'drawn into the net'); step(wide.s, [0, 0]); }
-  const open = kickAt(POST, false);
-  for (const p of open.s.teams.flat()) p.off = 1;
-  for (let i = 0; i < 120; i++) step(open.s, [0, 0]);
-  assert.ok(open.s.frameHit);
-  assert.deepEqual([open.s.phase, open.s.score], ['play', [0, 0]]);
+  const open = shoot(whistle(penaltyFor(1, 0)), UP), taker = open.teams[0][open.pk!.idx];
+  for (const p of open.teams.flat()) p.off = p === taker ? 0 : 1;
+  const d = Math.hypot(POST - W / 2, PEN_SPOT);
+  Object.assign(open.ball, { x: W / 2, y: PEN_SPOT, z: 0, vx: Math.round((POST - W / 2) / d * 300), vy: Math.round(-PEN_SPOT / d * 300), vz: 0 });
+  while (!open.frameHit) step(open, [0, 0]);
+  Object.assign(taker, { x: open.ball.x + open.ball.vx * 15, y: open.ball.y + open.ball.vy * 15 }); // into the path of the rebound
+  let near = Infinity;
+  for (let i = 0; i < 60 && open.phase === 'play'; i++) {
+    step(open, [vecBits(open.ball.x - taker.x, open.ball.y - taker.y, 0), 0]);
+    near = Math.min(near, Math.hypot(open.ball.x - taker.x, open.ball.y - taker.y));
+    assert.deepEqual([open.ownerTeam, open.lastIdx], [-1, open.teams[0].indexOf(taker)]);
+  }
+  assert.ok(near < M / 2, `the taker got to the rebound: ${near}`);
+  assert.deepEqual(open.score, [0, 0]);
 });
 
 test('a bounce costs a flying ball some of its pace: 10-25% at a hard touch-down, less on a frozen pitch', () => {
@@ -1774,6 +1790,20 @@ test('men do not run through each other: a runner goes round, the man with the b
   }
   assert.ok(near > 0.4 * M, `ran through: ${near}`);
   assert.ok(p.x > W / 4 + 6 * M, `stuck behind him at ${p.x}`);
+
+  // Run into from behind while he has the ball, he stays where he is.
+  const held = runner(), man = held.p, rival = held.s.teams[1][5];
+  Object.assign(man, { fx: 1000, fy: 0 });
+  Object.assign(rival, { off: 0, x: man.x - 3 * M, y: man.y, down: 0 });
+  Object.assign(held.s, { ownerTeam: 0, ownerIdx: 10, lastTouch: 0, lastIdx: 10, controlled: [10, 5] });
+  const at = [man.x, man.y];
+  let closest = Infinity;
+  for (let i = 0; i < 80; i++) {
+    step(held.s, [0, RIGHT]);
+    closest = Math.min(closest, Math.hypot(man.x - rival.x, man.y - rival.y));
+  }
+  assert.ok(closest < 0.6 * M, `never touched: ${closest}`);
+  assert.deepEqual([man.x, man.y, held.s.ownerIdx], [...at, 10]);
 });
 
 test('11 men sent to one spot do not pile up, and all walk away when sent elsewhere', () => {
@@ -1866,7 +1896,7 @@ test('PASS pressed just after a heavy first touch kicks that ball, it does not s
 });
 
 /** The furthest and the nearest the owned ball gets from a man with control `co` running for a while, then his distance once stopped. */
-function dribbling(co: number, ticks = 60) {
+function dribbling(co: number, ticks = 60, from = 36) {
   const { s, p } = runner();
   Object.assign(p, { co });
   Object.assign(s, { ownerTeam: 0, ownerIdx: 10, lastTouch: 0, lastIdx: 10, controlled: [10, 1] });
@@ -1874,7 +1904,7 @@ function dribbling(co: number, ticks = 60) {
   for (let i = 0; i < ticks; i++) {
     step(s, [RIGHT, 0]);
     const d = (s.ball.x - p.x) / M;
-    if (i >= 36) { max = Math.max(max, d); min = Math.min(min, d); }
+    if (i >= from) { max = Math.max(max, d); min = Math.min(min, d); }
   }
   for (let i = 0; i < 40; i++) step(s, [0, 0]);
   return { max, min, stopped: (s.ball.x - p.x) / M, s };
@@ -1884,8 +1914,8 @@ test('a dribbled ball runs ahead in touches, further at speed and with weaker co
   const good = dribbling(9), weak = dribbling(3);
   assert.ok(weak.max > good.max + 0.3 && good.max > 0.55, `${weak.max} ${good.max}`);
   assert.ok(weak.max - weak.min > 0.5 && weak.max < 2.2, `${weak.min}..${weak.max}`);
-  const early = dribbling(3, 40).s; // still getting up speed
-  assert.ok((early.ball.x - early.teams[0][10].x) / M < weak.max, 'less at less speed');
+  const early = dribbling(3, 20, 0); // the first touch, still getting up speed
+  assert.ok(early.max < weak.max - 0.3, `less at less speed: ${early.max} ${weak.max}`);
   for (const d of [good, weak]) assert.ok(Math.abs(d.stopped - 360 / M) < 0.01, `${d.stopped}`);
   assert.equal(weak.s.ownerIdx, 10);
 });
@@ -1918,4 +1948,174 @@ test('a keeper\'s throw that bounces off a team-mate does not put it back in his
   Object.assign(s.ball, { x: p.x - 700, y: p.y, z: 0, vx: 340, vy: 0, vz: 0 });
   for (let i = 0; i < 5 && s.lastIdx === 0; i++) step(s, [0, 0]);
   assert.deepEqual([s.lastIdx, s.ownerTeam, s.noHands], [10, -1, true]);
+});
+
+test('a substitution at a stoppage does not wipe the goal or the offside off the screen', () => {
+  for (const event of ['goal', 'offside'] as const) {
+    const s = newMatch(1, setup());
+    Object.assign(s, { phase: 'out', timer: 60, restart: { type: 'free', team: 0, idx: 5, x: W / 2, y: H / 2 }, frame: 100, event, eventFrame: 100 });
+    const on = s.bench[0][1];
+    step(s, [cmd(CMD_SUB, 5, on), 0]);
+    assert.deepEqual([s.teams[0][5].n, s.event, s.eventFrame], [on, event, 100]);
+    s.frame += 90; // the label is gone
+    step(s, [cmd(CMD_SUB, 6, s.bench[0][1]), 0]);
+    assert.equal(s.event, 'sub');
+  }
+});
+
+test('the button for a heavy first touch is spent with the kick', () => {
+  const { s, p } = runner();
+  Object.assign(s, { ownerTeam: -1, ownerIdx: -1, lastTouch: 0, lastIdx: 10, controlled: [10, 1], touched: s.frame });
+  const tap = () => {
+    Object.assign(s.ball, { x: p.x + M / 2, y: p.y, z: 0, vx: 0, vy: 0, vz: 0 });
+    step(s, [KICK, 0]); step(s, [0, 0]);
+    return Math.hypot(s.ball.vx, s.ball.vy);
+  };
+  Object.assign(p, { fx: 1000, fy: 0 });
+  assert.ok(tap() > 100, 'kicked');
+  p.cool = 14;
+  tap();
+  assert.ok(p.slide > 0, 'kicked again instead of sliding');
+});
+
+test('nothing left of an earlier flight bends the next kick', () => {
+  const kickOff = (rest: number) => {
+    const s = newMatch(1, setup());
+    Object.assign(s.ball, { xf: rest, yf: -rest, vxf: rest, vyf: -rest });
+    while (s.phase !== 'play') step(s, [0, 0]);
+    step(s, [KICK, KICK]); step(s, [0, 0]);
+    for (let i = 0; i < 30; i++) step(s, [0, 0]);
+    return s.ball;
+  };
+  assert.deepEqual(kickOff(255), kickOff(0));
+});
+
+test('the ball comes off a post no lower than the grass', () => {
+  const { s, p } = runner();
+  p.off = 1;
+  Object.assign(s, { ownerTeam: -1, ownerIdx: -1 });
+  Object.assign(s.ball, { x: POST, y: 450, z: 0, vx: 0, vy: -200, vz: -60 });
+  step(s, [0, 0]);
+  assert.ok(s.frameHit && s.ball.z >= 0, `${s.ball.z}`);
+});
+
+test('the whistle for offside keeps the line as it was judged, also through the free kick', () => {
+  const s = offsideScene();
+  ballTo(s, 0, 10);
+  assert.deepEqual([s.event, s.offsideCall], ['offside', { team: 0, y: 30 * M }]);
+  for (let i = 0; i < 90; i++) step(s, [0, 0]);
+  assert.deepEqual(s.offsideCall, { team: 0, y: 30 * M });
+});
+
+// Group 6: shape, marking, pressing and support.
+
+const gap = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.hypot(a.x - b.x, a.y - b.y) / M;
+/** Outfield men of team t in formation line `line`. */
+const inLine = (s: State, t: number, line: number) => s.teams[t].filter((p, i) => i && !p.off && lineOf(s.tactics[t][s.tactic[t]][i], i) === line);
+
+/**
+ * Team 1's man 6 stands with the ball `from` metres out from team 0's goal (at y = H) while everybody else
+ * moves for a few seconds; `at` pins more of team 1: [slot, x, metres out].
+ */
+function siege(from: number, x = W / 2, at: number[][] = []): State {
+  const s = newMatch(1, setup());
+  s.phase = 'play';
+  const pinned = [[6, x, from], ...at];
+  for (let f = 0; f < 420; f++) {
+    for (const [i, px, out] of pinned) Object.assign(s.teams[1][i], { x: px, y: H - out * M, vx: 0, vy: 0, ax: 0, ay: 0, down: 0 });
+    Object.assign(s, { ownerTeam: 1, ownerIdx: 6, lastTouch: 1, lastIdx: 6, set: null, phase: 'play' });
+    step(s, [cpuInput(s, 0), 0]); // team 0 presses as the computer would
+  }
+  return s;
+}
+
+test('the defensive line steps up when the ball is far, drops as it comes, and stays in front of the keeper', () => {
+  const [far, middle, close] = [70, 35, 12].map((from) => {
+    const s = siege(from), depths = inLine(s, 0, 1).map((p) => (H - p.y) / M), keeper = (H - s.teams[0][0].y) / M;
+    assert.ok(Math.min(...depths) > keeper, `ball at ${from} m: a defender ${Math.min(...depths)} behind the keeper ${keeper}`);
+    assert.ok(Math.min(...depths) > 5.5, `ball at ${from} m: a defender in the goal area`);
+    return depths.reduce((a, b) => a + b, 0) / depths.length;
+  });
+  assert.ok(far > 25 && middle < far - 10 && middle > 12 && close < middle - 5, `${far} ${middle} ${close}`);
+});
+
+test('attackers near the goal are picked up, each by another man on the goal side', () => {
+  const at = [[8, W / 2 - 6 * M, 11], [9, W / 2 + 6 * M, 9], [10, W / 2 + M, 18]];
+  const s = siege(22, 8 * M, at);
+  for (const [i] of at) {
+    const q = s.teams[1][i], p = s.teams[0][s.marks![0].indexOf(i)]; // one man for one attacker
+    assert.ok(p && gap(p, q) < 4 && p.y > q.y, `attacker ${i}: ${p && gap(p, q).toFixed(1)} m, ${p && (p.y - q.y) / M}`);
+  }
+});
+
+test('one man presses the ball, a second covers between it and the goal', () => {
+  const s = siege(45);
+  const [first, second] = s.teams[0].slice(1).sort((a, b) => gap(a, s.ball) - gap(b, s.ball));
+  assert.ok(gap(first, s.ball) < 2, `${gap(first, s.ball)}`);
+  assert.ok(second.y > s.ball.y + 2 * M && gap(second, s.ball) < 9, `${(second.y - s.ball.y) / M} m goal-side, ${gap(second, s.ball)} away`);
+});
+
+/** Shape and support measured over a few shared CPU matches. */
+const shape = (() => {
+  const n = { third: 0, behind: 0, area: 0, attackers: 0, loose: 0, poss: 0, free: 0, ticks: 0, turns: 0 };
+  return () => {
+    if (n.ticks) return n;
+    for (let seed = 1; seed <= 5; seed++) {
+      const s = newMatch(seed, setup({ teams: [teamSetup(TEAMS[seed]), teamSetup(TEAMS[seed + 60])], minutes: 4 }));
+      const was = new Map<object, number[]>();
+      while (s.phase !== 'end') {
+        step(s, [cpuInput(s, 0), cpuInput(s, 1)]);
+        if (s.phase !== 'play' || stoppage(s)) continue;
+        for (const t of [0, 1]) {
+          const gy = goalLine(s, t), out = (p: { y: number }) => Math.abs(p.y - gy) / M, men = s.teams[t].slice(1).filter((p) => !p.off);
+          for (const [i, p] of s.teams[t].entries()) {
+            const v = was.get(p);
+            if (i && i !== s.controlled[t] && !p.off) { n.ticks++; if (v && p.vx * v[0] + p.vy * v[1] < 0) n.turns++; }
+            was.set(p, [p.vx, p.vy]);
+          }
+          if (s.ownerTeam !== 1 - t || out(s.ball) >= 35) continue;
+          const backs = inLine(s, t, 1).filter((p) => Math.abs(s.tactics[t][s.tactic[t]][s.teams[t].indexOf(p)][0] - 500) < 220);
+          n.third++;
+          if (backs.some((p) => out(p) < out(s.teams[t][0]))) n.behind++;
+          if (backs.some((p) => out(p) < 5.5)) n.area++;
+          for (const q of s.teams[1 - t].slice(1)) if (!q.off && out(q) < 25) { n.attackers++; if (!men.some((p) => gap(p, q) < 4)) n.loose++; }
+        }
+        if (s.ownerTeam < 0 || !s.ownerIdx) continue;
+        const o = s.teams[s.ownerTeam][s.ownerIdx], opp = s.teams[1 - s.ownerTeam].filter((p) => !p.off);
+        n.poss++;
+        // Free: within 25 m, nobody within 4 m of him, nobody within 1.5 m of the way there.
+        if (s.teams[s.ownerTeam].some((q, i) => i && q !== o && !q.off && gap(o, q) < 25 && !opp.some((p) => {
+          const k = Math.min(1, ((p.x - o.x) * (q.x - o.x) + (p.y - o.y) * (q.y - o.y)) / ((q.x - o.x) ** 2 + (q.y - o.y) ** 2 || 1));
+          return gap(p, q) < 4 || (k > 0 && gap(p, { x: o.x + (q.x - o.x) * k, y: o.y + (q.y - o.y) * k }) < 1.5);
+        }))) n.free++;
+      }
+    }
+    return n;
+  };
+})();
+
+test('in matches the centre-backs stay out of their goal area and in front of the keeper, and attackers are marked', () => {
+  const n = shape();
+  assert.ok(n.behind < n.third * 0.02, `behind the keeper ${(100 * n.behind) / n.third}%`);
+  assert.ok(n.area < n.third * 0.2, `in the goal area ${(100 * n.area) / n.third}%`);
+  assert.ok(n.loose < n.attackers * 0.3, `unmarked ${(100 * n.loose) / n.attackers}%`);
+});
+
+test('the man with the ball mostly has a free team-mate to pass to, and men do not twitch on the spot', () => {
+  const n = shape();
+  assert.ok(n.free > n.poss * 0.77, `${(100 * n.free) / n.poss}%`);
+  assert.ok(n.turns < n.ticks / 100, `${(60 * n.turns) / n.ticks} turns a second`);
+});
+
+test('the much stronger team wins far more often than it loses', () => {
+  const skill = (t: (typeof TEAMS)[number]) => t.players.reduce((a, p) => a + p.pa + p.sh + p.ta + p.co + p.sp, 0) / t.players.length;
+  const ranked = [...TEAMS].sort((a, b) => skill(b) - skill(a));
+  let won = 0, lost = 0;
+  for (let m = 0; m < 12; m++) {
+    const teams = [teamSetup(ranked[m]), teamSetup(ranked[ranked.length - 1 - m])];
+    const s = play(m + 1, { teams: m % 2 ? teams.reverse() : teams });
+    const [a, b] = m % 2 ? [s.score[1], s.score[0]] : s.score;
+    if (a > b) won++; else if (b > a) lost++;
+  }
+  assert.ok(won >= 7 && lost <= 2, `won ${won}, lost ${lost} of 12`);
 });

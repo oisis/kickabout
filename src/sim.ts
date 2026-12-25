@@ -148,6 +148,9 @@ export interface State {
   shot?: { team: number; idx: number } | null;
   /** Bit i: player i of `offsideTeam` was in an offside position when a team-mate last played the ball. */
   offside?: number;
+  /** y of the offside line as last judged, and the line and attacking team of the last offside whistle (render.ts). */
+  judgedLine?: number;
+  offsideCall?: { team: number; y: number };
   /** Stays through a keeper's parry or block; only a deliberate play by the other side ends the judgement. */
   offsideTeam?: number;
   /** Whom the last pass was aimed at, or -1. */
@@ -160,6 +163,10 @@ export interface State {
   stride?: number;
   /** Frame on which the ball last struck a post or the bar. */
   frameHit?: number;
+  /** Whom each man marks ([team][slot], the opponent's slot or -1): kept so that marks do not flicker. */
+  marks?: number[][];
+  /** Where each supporting man has moved from his formation spot, an index into SPOTS ([team * 11 + slot]). */
+  support?: number[];
 }
 /** Language-neutral match events; the UI translates them. */
 export type EventCode = 'goal' | 'miss' | 'save' | 'parry' | 'foul' | 'free' | 'penalty' | 'yellow' | 'red' | 'throw' | 'corner' | 'goalkick' | 'half' | 'et' | 'shootout' | 'end' | 'sub' | 'offside';
@@ -172,6 +179,7 @@ export const atk = (s: State, t: number) => s.sides[t];
 export const ownGoalY = (s: State, t: number) => (s.sides[t] === -1 ? H : 0);
 /** Parts of a unit in the loose ball's sub-unit remainders. */
 const SUB = 256;
+const NO_REST = { xf: 0, yf: 0, vxf: 0, vyf: 0 };
 /** A pass is struck to reach its man at about this speed (6 m/s); no pass is struck harder than PASS_TOP. */
 const PASS_ARRIVE = 100, PASS_TOP = 460;
 /** Off a post or the bar: the ball keeps this much of its speed (%); its move is swept in steps of at most SWEEP. */
@@ -191,10 +199,21 @@ const GRAVITY = 3, REACH = 520, PASS_MAX_HOLD = 9, STRIKER = 10;
 const HIT_OWNER = 500, HIT_MAN = 400;
 /** An obvious chance (Law 12): this near the goal line, and no covering man nearer it this close across the pitch. */
 const DOGSO_DEPTH = 30 * M, DOGSO_COVER = 15 * M;
+/** Frames an event's label stays on screen (render.ts). */
+const EVENT_SHOWN = 90;
 const RESTART_WAIT = 5 * TICK_HZ;
 const LEGAL_WAIT = 3 * TICK_HZ; // longest extra pause for the taker to reach the ball and opponents to walk away
 const LEGAL_PAD = 200; // walking targets lie this far inside the legal zone: steer() stops 160 short
-const ONSIDE_MARGIN = M / 2; // how far behind the offside line a man waits
+const ONSIDE_MARGIN = M / 2, FORWARD_MARGIN = 2 * M; // how far behind the offside line a man waits
+/** The defensive line: LINE_STEP % of the ball's distance from the goal line, between LINE_MIN (in front of the keeper) and LINE_MAX. */
+const LINE_STEP = 40, LINE_MIN = 13 * M / 2, LINE_MAX = 45 * M, MID_GAP = 7 * M;
+/** Marking: attackers this near the goal line are picked up, this far goal-side of them (less in the area); a man keeps his mark unless another is MARK_KEEP nearer. */
+const MARK_DEPTH = 24 * M, MARK_LOOSE = 4 * M, MARK_TIGHT = M, MARK_KEEP = 4 * M;
+/** The second man waits this far goal-side of the ball while the first, within PRESS_NEAR of it, is not beaten. */
+const COVER_GAP = 9 * M, PRESS_NEAR = 4 * M;
+/** A supporting man looks for room this far round his formation spot, each in turn every SUPPORT_EVERY ticks. */
+const SPOTS = [[0, 0], [7, 0], [-7, 0], [0, 7], [0, -7], [5, 5], [-5, 5], [5, -5], [-5, -5], [12, 0], [-12, 0], [0, -12], [9, -9], [-9, -9]].map(([x, y]) => [x * M, y * M]);
+const SUPPORT_EVERY = 16;
 const LINE_WIDTH = M / 4; // this close to the goal line a man stands on it
 const KEEPER_LINE = 120; // a ball the keeper plays stays at least this far inside a goal line
 /** Opponents' distance from the ball at a restart (Laws 13-15, 17: a corner counts from the 1 m arc). */
@@ -332,7 +351,7 @@ function substitute(s: State, t: number, a: number, b: number) {
   Object.assign(p, s.squads[t][b], { n: b, yel: 0, down: 0, slide: 0, subbed: true });
   s.bench[t] = s.bench[t].filter((x) => x !== b);
   s.subsLeft[t]--;
-  say(s, 'sub');
+  if (!s.event || s.frame - s.eventFrame >= EVENT_SHOWN) say(s, 'sub'); // a goal, offside or card still on screen stays
 }
 
 function say(s: State, text: EventCode) {
@@ -444,19 +463,121 @@ function keepDistance(s: State, r: Spot) {
   if (keeperOffLine(s, r)) Object.assign(s.teams[1 - r.team][0], { x: W / 2, y: ownGoalY(s, 1 - r.team) });
 }
 
+/** How far y is from team t's own goal line. */
+const depthOf = (s: State, t: number, y: number) => Math.abs(y - ownGoalY(s, t));
+
+/** Where team t's defenders hold their line: up when the ball is far, dropping goal-side as it comes. */
+const lineDepth = (s: State, t: number) => clamp(div(depthOf(s, t, s.ball.y) * LINE_STEP, 100) + M, LINE_MIN, LINE_MAX);
+
+/** Man i's spot in his team's shape, for where the ball is and who has it. */
 function home(s: State, t: number, i: number): [number, number] {
-  const [fx, fd] = s.tactics[t][s.tactic[t]][i];
+  const shape = s.tactics[t][s.tactic[t]], [fx, fd] = shape[i];
   const b = s.ball, a = atk(s, t), goalY = ownGoalY(s, t);
-  let d = fd, x = a === -1 ? fx : 1000 - fx;
-  if (s.phase === 'kickoff') d = Math.min(div(fd * 55, 100), 400);
-  else {
-    const ballD = a === -1 ? div((H - b.y) * 1000, H) : div(b.y * 1000, H);
-    d += div((ballD - 500) * 45, 100) + (s.ownerTeam === t ? 80 : -40);
-    x += div((div(b.x * 1000, W) - 500) * 30, 100);
+  let x = a === -1 ? fx : 1000 - fx;
+  if (s.phase === 'kickoff') return [div(clamp(x, 40, 960) * W, 1000), goalY + a * div(clamp(Math.min(div(fd * 55, 100), 400), 30, 950) * H, 1000)];
+  const ours = s.ownerTeam === t, role = lineOf(shape[i], i), wide = fx < 250 || fx > 750;
+  const ballD = div(depthOf(s, t, b.y) * 1000, H), bx = div(b.x * 1000, W);
+  if (!(ours && wide)) x += div((bx - 500) * 30, 100); // with the ball the wide men keep the width
+  let depth = div(clamp(fd + div((ballD - 500) * 45, 100) + (ours ? 80 : -40), 30, 950) * H, 1000);
+  if (role === 1) {
+    // The slot's own depth still counts, a third of it: a libero stays behind the line, full-backs a touch ahead.
+    depth = Math.max(LINE_MIN, lineDepth(s, t) + div((fd - 200) * H, 3000));
+    if (ours && wide && ballD > 450 && (x < 500) === (bx < 500)) depth += 10 * M; // the full-back on the ball's side overlaps
+  } else if (role) depth = Math.max(depth, lineDepth(s, t) + MID_GAP);
+  return [div(clamp(x, 40, 960) * W, 1000), goalY + a * depth];
+}
+
+/** Positions gathered for openSpot: it runs often and measures the same men against every spot. */
+const OPP_X = new Int32Array(11), OPP_Y = new Int32Array(11), MATE_X = new Int32Array(11), MATE_Y = new Int32Array(11);
+let opps = 0, mateCount = 0;
+
+/** How near (x, y) the gathered opponents come, squared, no more than `cap`². */
+function room(x: number, y: number, cap: number): number {
+  let best = cap * cap;
+  for (let n = 0; n < opps; n++) {
+    const d = (OPP_X[n] - x) ** 2 + (OPP_Y[n] - y) ** 2;
+    if (d < best) best = d;
   }
-  d = clamp(d, 30, 950);
-  x = clamp(x, 40, 960);
-  return [div(x * W, 1000), goalY + a * div(d * H, 1000)];
+  return isqrt(best);
+}
+
+/** How far the nearest gathered opponent stands off the straight pass from the ball to (x, y), no more than `cap`. */
+function lane(b: Ball, x: number, y: number, cap: number): number {
+  const dx = x - b.x, dy = y - b.y, len2 = dx * dx + dy * dy || 1;
+  let best = cap * cap;
+  for (let n = 0; n < opps; n++) {
+    const k = Math.min(div(((OPP_X[n] - b.x) * dx + (OPP_Y[n] - b.y) * dy) * 1000, len2), 1000);
+    if (k <= 0) continue; // a man behind the passer is not in its way
+    const d = (OPP_X[n] - b.x - div(dx * k, 1000)) ** 2 + (OPP_Y[n] - b.y - div(dy * k, 1000)) ** 2;
+    if (d < best) best = d;
+  }
+  return isqrt(best);
+}
+
+/**
+ * The formation spot (x, y) moved into room: away from opponents and team-mates, where a pass can reach him,
+ * not too far from the ball. He looks again only now and then, and stays unless somewhere is better.
+ */
+function openSpot(s: State, t: number, i: number, x: number, y: number): [number, number] {
+  const spots = (s.support ??= Array<number>(22).fill(0)), at = t * 11 + i;
+  if ((s.frame + i * 5) % SUPPORT_EVERY === 0) {
+    opps = mateCount = 0;
+    for (const o of s.teams[1 - t]) if (!o.off) { OPP_X[opps] = o.x; OPP_Y[opps] = o.y; opps++; }
+    for (let j = 0; j < 11; j++) {
+      const q = s.teams[t][j];
+      if (j !== i && !q.off) { MATE_X[mateCount] = q.x; MATE_Y[mateCount] = q.y; mateCount++; }
+    }
+    let best = -Infinity, pick = spots[at];
+    for (let k = 0; k < SPOTS.length; k++) {
+      const X = clamp(x + SPOTS[k][0], 2 * M, W - 2 * M), Y = clamp(y + SPOTS[k][1], 2 * M, H - 2 * M);
+      const far = isqrt(dist2(s.ball, X, Y));
+      let mates = 8 * M;
+      for (let n = 0; n < mateCount; n++) mates = Math.min(mates, Math.abs(MATE_X[n] - X) + Math.abs(MATE_Y[n] - Y));
+      let score = div(mates, 2) - div(Math.max(0, far - 22 * M) + Math.max(0, 8 * M - far), 2) + (k === spots[at] ? M : 0);
+      if (score + 13 * M <= best) continue; // the most room and lane can add
+      score += room(X, Y, 7 * M);
+      if (score + 6 * M <= best) continue;
+      score += 2 * lane(s.ball, X, Y, 3 * M);
+      if (score > best) { best = score; pick = k; }
+    }
+    spots[at] = pick;
+  }
+  return [clamp(x + SPOTS[spots[at]][0], 2 * M, W - 2 * M), clamp(y + SPOTS[spots[at]][1], 2 * M, H - 2 * M)];
+}
+
+/**
+ * Team t's defenders and midfielders pick up the attackers near its goal, one each, the nearest to the goal
+ * first. `busy` are the slots that press, cover or are steered. The man with the ball is the pressers' job.
+ */
+function mark(s: State, t: number, busy: number) {
+  const marks = (s.marks ??= [Array<number>(11).fill(-1), Array<number>(11).fill(-1)])[t];
+  const men = s.teams[t], opp = s.teams[1 - t], shape = s.tactics[t][s.tactic[t]];
+  let free = 0, open = 0;
+  for (let i = 1; i < 11; i++) {
+    const p = men[i], q = opp[i], role = lineOf(shape[i], i);
+    if (!p.off && !p.down && !p.slide && !(busy & (1 << i)) && role < 3) free |= 1 << i;
+    if (!q.off && depthOf(s, t, q.y) < MARK_DEPTH && !(s.ownerTeam !== t && s.ownerIdx === i)) open |= 1 << i;
+  }
+  const was = marks.slice();
+  marks.fill(-1);
+  while (open && free) {
+    let j = -1, depth = Infinity;
+    for (let k = 1; k < 11; k++) if (open & (1 << k) && depthOf(s, t, opp[k].y) < depth) { j = k; depth = depthOf(s, t, opp[k].y); }
+    let i = -1, bd = Infinity;
+    for (let k = 1; k < 11; k++) {
+      if (!(free & (1 << k))) continue;
+      const d = isqrt(dist2(men[k], opp[j].x, opp[j].y)) - (was[k] === j ? MARK_KEEP : 0);
+      if (d < bd) { bd = d; i = k; }
+    }
+    marks[i] = j; open &= ~(1 << j); free &= ~(1 << i);
+  }
+}
+
+/** The spot goal-side of the man marked: on the line from him to the middle of the goal. */
+function goalSide(s: State, t: number, q: Player): [number, number] {
+  const x = q.x + q.ax * 10, y = q.y + q.ay * 10, gy = ownGoalY(s, t), dx = W / 2 - x, dy = gy - y;
+  const d = isqrt(dx * dx + dy * dy) || 1, off = Math.min(inBox(x, y, gy, 0) ? MARK_TIGHT : MARK_LOOSE, d);
+  return [x + div(dx * off, d), y + div(dy * off, d)];
 }
 
 /**
@@ -465,7 +586,7 @@ function home(s: State, t: number, i: number): [number, number] {
  */
 export function offsideLine(s: State, t: number): number {
   const a = atk(s, t);
-  let last = -Infinity, second = -Infinity; // no filter and sort: this runs for every man on every tick
+  let last = -(1 << 30), second = last; // small integers, no filter and sort: this runs for every man on every tick
   for (const p of s.teams[1 - t]) {
     if (p.off) continue;
     const d = p.y * a;
@@ -478,10 +599,12 @@ export function offsideLine(s: State, t: number): number {
 const noOffside = (s: State) => (!!s.pk && !s.pk.kicked) || (restartWaits(s) && ['throw', 'corner', 'goalkick'].includes(s.set!.type));
 
 /** The `offside` bits of team t as things stand. */
-export function offsideMen(s: State, t: number): number {
+export function offsideMen(s: State, t: number, line = offsideLine(s, t)): number {
   if (noOffside(s)) return 0;
-  const line = offsideLine(s, t);
-  return s.teams[t].reduce((bits, p, i) => (!p.off && (p.y - line) * atk(s, t) > 0 ? bits | (1 << i) : bits), 0);
+  const men = s.teams[t], a = atk(s, t);
+  let bits = 0;
+  for (let i = 0; i < men.length; i++) if (!men[i].off && (men[i].y - line) * a > 0) bits |= 1 << i;
+  return bits;
 }
 
 /** The men of team t who may not play the ball now. */
@@ -490,7 +613,8 @@ const flagged = (s: State, t: number) => (s.offsideTeam === t ? s.offside ?? 0 :
 /** `lastTouch` has played the ball: his team-mates are judged as they stand now. */
 function judge(s: State) {
   s.offsideTeam = s.lastTouch;
-  s.offside = offsideMen(s, s.lastTouch) & ~(1 << s.lastIdx);
+  s.judgedLine = offsideLine(s, s.lastTouch);
+  s.offside = offsideMen(s, s.lastTouch, s.judgedLine) & ~(1 << s.lastIdx);
   s.passTo = -1;
 }
 
@@ -519,6 +643,7 @@ function leaves(s: State, t: number, i: number): boolean {
 /** Man i of team t goes for a loose ball: if he is flagged, the whistle goes instead (Law 11: indirect free kick). */
 function offence(s: State, t: number, i: number): boolean {
   if (!(flagged(s, t) & (1 << i))) return false;
+  s.offsideCall = { team: t, y: s.judgedLine ?? offsideLine(s, t) };
   (s.stats.offsides ??= [0, 0])[t]++; // ??=: states saved before offsides were counted
   out(s, 1 - t, 'free', clamp(s.ball.x, M, W - M), clamp(s.ball.y, M, H - M), 'offside');
   if (s.restart) s.restart.indirect = true;
@@ -546,7 +671,7 @@ function startPeriod(s: State, period: number) {
 }
 
 function placeBall(s: State, x: number, y: number) {
-  Object.assign(s.ball, { x, y, z: 0, vx: 0, vy: 0, vz: 0 });
+  Object.assign(s.ball, { x, y, z: 0, vx: 0, vy: 0, vz: 0, ...NO_REST });
   s.ownerTeam = s.ownerIdx = -1;
   s.after = null;
   s.set = null;
@@ -571,7 +696,7 @@ function standAtBall(s: State) {
   const r = s.set!, p = s.teams[r.team][r.idx];
   const hands = r.type === 'throw', back = hands ? 0 : 360;
   Object.assign(p, { x: r.x - div(p.fx * back, 1000), y: r.y - div(p.fy * back, 1000), vx: 0, vy: 0, ax: 0, ay: 0 });
-  Object.assign(s.ball, { x: r.x, y: r.y, z: hands ? HAND_Z : 0, vx: 0, vy: 0, vz: 0 });
+  Object.assign(s.ball, { x: r.x, y: r.y, z: hands ? HAND_Z : 0, vx: 0, vy: 0, vz: 0, ...NO_REST });
 }
 
 /** One axis of a velocity or direction from a spot at `at`: on the line 0 or `max`, at least `min` into the pitch. */
@@ -638,6 +763,7 @@ function give(s: State, t: number, i: number) {
   s.ownerTeam = t; s.ownerIdx = i; s.lastTouch = t; s.lastIdx = i;
   s.after = null;
   s.stride = 0;
+  s.touched = undefined;
   s.noHands = false;
   if (i > 0) s.controlled[t] = i;
   else s.keeperHold = 0;
@@ -649,11 +775,14 @@ function movePlayers(s: State) {
   for (const team of s.teams) {
     for (const p of team) {
       if (p.off) continue;
-      const dx = p.vx - p.ax, dy = p.vy - p.ay, d = isqrt(dx * dx + dy * dy);
-      const run = runSpeed(s, p), lunge = Math.max(p.vx * p.vx + p.vy * p.vy, p.ax * p.ax + p.ay * p.ay) > run * run;
-      const limit = dx * p.ax + dy * p.ay < 0 ? braking(s, run) : accel(s, run);
-      if (p.slide || p.down || lunge || d <= limit) { p.ax = p.vx; p.ay = p.vy; }
-      else { p.ax += div(dx * limit, d); p.ay += div(dy * limit, d); }
+      const dx = p.vx - p.ax, dy = p.vy - p.ay;
+      if (dx || dy) {
+        const d = isqrt(dx * dx + dy * dy), run = runSpeed(s, p);
+        const lunge = Math.max(p.vx * p.vx + p.vy * p.vy, p.ax * p.ax + p.ay * p.ay) > run * run;
+        const limit = dx * p.ax + dy * p.ay < 0 ? braking(s, run) : accel(s, run);
+        if (p.slide || p.down || lunge || d <= limit) { p.ax = p.vx; p.ay = p.vy; }
+        else { p.ax += div(dx * limit, d); p.ay += div(dy * limit, d); }
+      }
       p.x = clamp(p.x + p.ax, -3 * M, W + 3 * M);
       p.y = clamp(p.y + p.ay, -3 * M, H + 3 * M);
     }
@@ -661,45 +790,49 @@ function movePlayers(s: State) {
   separate(s);
 }
 
+const MEN: Player[] = [], XS: number[] = [], YS: number[] = [], PUSH_X = new Int32Array(22), PUSH_Y = new Int32Array(22);
+
 /**
  * Men on their feet do not run through each other. All pushes are worked out from where everybody is, then
  * made at once, so neither team goes first. Of a pair, whoever runs into the other gives way (a man shielding
  * the ball is not bulldozed), and each steps to his own right to get round. Sliding and lying men are no obstacle.
  */
 function separate(s: State) {
-  // Positions in plain arrays: the pair loop runs 231 times a tick.
-  const men: Player[] = [], xs: number[] = [], ys: number[] = [];
-  for (const team of s.teams) for (const p of team) if (!p.off && !p.slide && !p.down) { men.push(p); xs.push(p.x); ys.push(p.y); }
-  let push: number[][] | null = null;
-  for (let i = 0; i < men.length; i++) {
-    for (let j = i + 1; j < men.length; j++) {
+  // Positions in plain arrays, kept from tick to tick: the pair loop runs 231 times a tick.
+  const men = MEN, xs = XS, ys = YS;
+  let count = 0;
+  for (const team of s.teams) for (const p of team) if (!p.off && !p.slide && !p.down) { men[count] = p; xs[count] = p.x; ys[count] = p.y; count++; }
+  let pushed = false;
+  for (let i = 0; i < count; i++) {
+    for (let j = i + 1; j < count; j++) {
       let dx = xs[i] - xs[j];
       if (dx >= BODY || dx <= -BODY) continue;
       const dy = ys[i] - ys[j];
-      if (dx * dx + dy * dy >= BODY * BODY) continue;
+      if (dy >= BODY || dy <= -BODY || dx * dx + dy * dy >= BODY * BODY) continue;
       const a = men[i], b = men[j];
       if (!dx && !dy) dx = 1;
       const d = isqrt(dx * dx + dy * dy), gap = BODY - d;
       const wa = Math.max(0, -(a.ax * dx + a.ay * dy)), wb = Math.max(0, b.ax * dx + b.ay * dy);
-      push ??= men.map(() => [0, 0]);
-      for (const [k, sign, w] of [[i, 1, wa], [j, -1, wb]]) {
+      if (!pushed) { pushed = true; PUSH_X.fill(0); PUSH_Y.fill(0); }
+      for (let n = 0; n < 2; n++) {
+        const k = n ? j : i, sign = n ? -1 : 1, w = n ? wb : wa;
         const out = wa + wb ? Math.ceil((gap * w) / (wa + wb)) : (gap + 1) >> 1, side = wa + wb ? out >> 1 : 0;
-        push[k][0] += sign * div(dx * out - dy * side, d);
-        push[k][1] += sign * div(dy * out + dx * side, d);
+        PUSH_X[k] += sign * div(dx * out - dy * side, d);
+        PUSH_Y[k] += sign * div(dy * out + dx * side, d);
       }
     }
   }
-  if (!push) return;
-  men.forEach((p, i) => {
-    const [px, py] = push![i];
-    if (!px && !py) return;
+  if (!pushed) return;
+  for (let i = 0; i < count; i++) {
+    const px = PUSH_X[i], py = PUSH_Y[i], p = men[i];
+    if (!px && !py) continue;
     // His step this tick with the push in it.
     const sx = p.ax + px, sy = p.ay + py, n = isqrt(sx * sx + sy * sy), most = Math.max(isqrt(p.ax * p.ax + p.ay * p.ay), SHOVE);
     const x = (n > most ? div(sx * most, n) : sx) - p.ax, y = (n > most ? div(sy * most, n) : sy) - p.ay;
     // Nobody is shoved off the pitch.
     p.x = clamp(p.x + x, Math.min(p.x, 0), Math.max(p.x, W));
     p.y = clamp(p.y + y, Math.min(p.y, 0), Math.max(p.y, H));
-  });
+  }
 }
 
 function deadBall(s: State) {
@@ -800,8 +933,18 @@ function live(s: State, inputs: readonly number[]) {
   pickControlled(s, 0);
   pickControlled(s, 1);
   for (let t = 0; t < 2; t++) {
-    // Without the ball, the second-nearest player presses too.
-    const helper = s.ownerTeam === t || s.pk || restartWaits(s) ? -1 : nearestOutfield(s, t, b.x, b.y, s.controlled[t], flagged(s, t));
+    // Without the ball a second man helps: he covers goal-side while the first presses, and goes in when that one is beaten.
+    let hx = b.x, hy = b.y, helper = -1;
+    if (s.ownerTeam !== t && !s.pk && !restartWaits(s)) {
+      const first = s.teams[t][s.controlled[t]];
+      if (s.ownerTeam >= 0 && dist2(first, b.x, b.y) < PRESS_NEAR * PRESS_NEAR && depthOf(s, t, first.y) < depthOf(s, t, b.y) + M) {
+        const dx = W / 2 - b.x, dy = ownGoalY(s, t) - b.y, d = isqrt(dx * dx + dy * dy) || 1, gap = Math.min(COVER_GAP, d >> 1);
+        hx += div(dx * gap, d); hy += div(dy * gap, d);
+      }
+      helper = nearestOutfield(s, t, hx, hy, s.controlled[t], flagged(s, t));
+    }
+    const ours = s.ownerTeam === t || (s.ownerTeam < 0 && s.lastTouch === t);
+    if (!ours && !s.pk) mark(s, t, (1 << s.controlled[t]) | (helper < 0 ? 0 : 1 << helper));
     // With the ball theirs or loose, men the stick does not steer stay onside.
     const line = s.ownerTeam === 1 - t || noOffside(s) ? null : offsideLine(s, t), a = atk(s, t);
     s.teams[t].forEach((p, i) => {
@@ -822,11 +965,26 @@ function live(s: State, inputs: readonly number[]) {
         p.vx = p.vy = 0;
       } else if (i === 0 && !takes(s, t, i)) keeper(s, t);
       else if (i === s.controlled[t]) control(s, t, p, inputs[t] | 0);
-      else if (i === helper) steer(s, p, b.x, b.y, div(runSpeed(s, p) * 9, 10));
+      else if (i === helper) steer(s, p, hx, hy, div(runSpeed(s, p) * 9, 10));
       else {
-        let [x, y] = allowed(s, t, ...home(s, t, i)), pace = 85;
+        let [x, y] = home(s, t, i), pace = 85;
+        const marked = ours || s.pk ? -1 : s.marks![t][i], role = lineOf(s.tactics[t][s.tactic[t]][i], i);
+        if (marked >= 0) { [x, y] = goalSide(s, t, s.teams[1 - t][marked]); pace = 100; }
+        else if (ours && role && !restartWaits(s)) {
+          [x, y] = openSpot(s, t, i, x, y);
+          if (role > 1) pace = 100;
+          if (role === 3 && line !== null) {
+            // A forward waits on the shoulder of the last defender while the ball is held; once it is played he runs on.
+            const shoulder = line - a * FORWARD_MARGIN;
+            if ((shoulder - b.y) * a < 30 * M && depthOf(s, t, b.y) > 35 * M && (s.ownerTeam === t || (shoulder - y) * a > 0)) y = shoulder;
+            y = clamp(y, 8 * M, H - 8 * M);
+          }
+        }
+        if (restartWaits(s)) [x, y] = allowed(s, t, x, y);
         if (holds) {
-          if ((y - line) * a > -ONSIDE_MARGIN) y = line - a * ONSIDE_MARGIN;
+          // A forward stays further back: a defence stepping up must not leave him offside.
+          const margin = role === 3 ? FORWARD_MARGIN : ONSIDE_MARGIN;
+          if ((y - line) * a > -margin) y = line - a * margin;
           if ((p.y - line) * a > 0) pace = 100; // caught offside: hurry back
         }
         steer(s, p, x, y, div(runSpeed(s, p) * pace, 100));
@@ -1037,6 +1195,7 @@ function kick(s: State, t: number, p: Player, hold: number) {
   b.vx = div(dx * speed, len); b.vy = div(dy * speed, len); b.vz = vz;
   s.ownerTeam = s.ownerIdx = -1; s.lastTouch = t; s.lastIdx = s.teams[t].indexOf(p); p.cool = 14;
   s.noHands = true;
+  s.touched = undefined; // PASS or SHOT for that heavy touch is spent
   s.after = thrown ? null : { team: t, ticks: AFTERTOUCH_TICKS };
   if (s.pk) { s.pk.kicked = 1; s.pk.dive = rnd(s, 3) - 1; s.penaltyKick = { team: t, idx: s.lastIdx }; }
 }
@@ -1077,6 +1236,7 @@ function dribble(s: State) {
   const lead = s.ownerIdx ? (12 - p.co) * wave : 0; // ticks of his own run that the ball is ahead, ×1000
   b.x = p.x + div(p.fx * 360, 1000) + div(p.ax * lead, 1000); b.y = p.y + div(p.fy * 360, 1000) + div(p.ay * lead, 1000);
   b.z = 0; b.vx = p.ax; b.vy = p.ay; b.vz = 0;
+  b.xf = b.yf = b.vxf = b.vyf = 0; // nothing of its last flight is left over
   if (!s.ownerIdx) b.y = clamp(b.y, KEEPER_LINE, H - KEEPER_LINE); // a keeper never carries it over a goal line
   else if (strikeFrame(s, x0, y0, 0)) { s.ownerTeam = s.ownerIdx = -1; p.cool = 6; } // run into a post: it comes off
 }
@@ -1128,7 +1288,7 @@ function strikeFrame(s: State, x0: number, y0: number, z0: number): boolean {
     const c = !p && Math.abs(x - W / 2) <= GOAL_HALF + 2 * POST_R && offRound(y - gy, z - bar, b.vy, b.vz);
     if (!p && !c) continue;
     if (b.vx * b.vx + b.vy * b.vy + b.vz * b.vz > 40 * 40) s.frameHit = s.frame; // no clatter from a ball resting on it
-    if (p) Object.assign(b, { x: post + p[0], y: gy + p[1], z, vx: p[2], vy: p[3], vz: keep(b.vz) });
+    if (p) Object.assign(b, { x: post + p[0], y: gy + p[1], z: Math.max(0, z), vx: p[2], vy: p[3], vz: keep(b.vz) });
     else if (c) Object.assign(b, { x, y: gy + c[0], z: Math.max(0, bar + c[1]), vx: keep(b.vx), vy: c[2], vz: c[3] });
     b.xf = b.yf = b.vxf = b.vyf = 0;
     return true;
@@ -1206,7 +1366,12 @@ function keeper(s: State, t: number) {
   }
   else if (dist < BOX_DEPTH && Math.abs(b.x - W / 2) < BOX_HALF) {
     tx = clamp(b.x, W / 2 - AREA_HALF, W / 2 + AREA_HALF);
-    ty = gy + a * Math.max(M, Math.min(div(dist * 45, 100), 6 * M));
+    // Out to narrow the angle, but never past a defender who has dropped behind him: he stays the last man.
+    let depth = Math.min(div(dist * 45, 100), 6 * M);
+    for (const [i, p] of s.teams[t].entries()) {
+      if (i && !p.off && Math.abs(p.x - W / 2) < BOX_HALF) depth = Math.min(depth, depthOf(s, t, p.y) - M / 2);
+    }
+    ty = gy + a * Math.max(M, depth);
     // A team-mate's pass to him often stops short: he comes out and takes it.
     if (s.ownerTeam < 0 && s.lastTouch === t && s.passTo === 0) [tx, ty] = [b.x, b.y];
   }
@@ -1244,7 +1409,7 @@ function keeperSave(s: State, t: number) {
   // How far from the keeper the ball will fly past (its path, not where it is now): a shot at the
   // body is easy, one into the corner needs a full stretch. Harder shots and weaker keepers save less.
   const reach = speed ? div(Math.abs((k.x - b.x) * b.vy - (k.y - b.y) * b.vx), speed) : isqrt(d2);
-  const chance = clamp(92 + (k.gk - 5) * 5 - div(Math.max(0, speed - 300), 9) - div(reach, 22) - (s.pk ? 25 : 0), 10, 97);
+  const chance = clamp(97 + (k.gk - 5) * 4 - div(Math.max(0, speed - 300), 18) - div(reach, 60) - (s.pk ? 30 : 0), 10, 98);
   // Beaten. Missing a dribbler only costs a moment: the keeper must still be able to block the shot that follows.
   // A penalty is one chance only.
   if (!backPass && rnd(s, 100) >= chance) { k.cool = s.pk ? 90 : s.ownerTeam >= 0 ? 10 : 14; return; }
@@ -1253,8 +1418,11 @@ function keeperSave(s: State, t: number) {
   if (gy === 0 ? b.y < KEEPER_LINE : b.y > H - KEEPER_LINE) b.y = gy === 0 ? KEEPER_LINE : H - KEEPER_LINE;
   if (speed > 270) {
     // Parried wide, towards the nearer post and beyond, not back into the middle of the box.
-    const wide = b.x >= W / 2 ? 1 : -1;
-    b.vy = atk(s, t) * Math.max(140, div(Math.abs(b.vy) * 3, 10)); b.vx = wide * (160 + rnd(s, 120)) + div(b.vx, 4); b.vz = 45; // never back towards the goal
+    const wide = b.x >= W / 2 ? 1 : -1, aside = Math.abs(b.x - W / 2), post = Math.max(M, GOAL_HALF + POST_R + BALL_R - aside);
+    b.vx = wide * (160 + rnd(s, 120)) + div(b.vx, 4); b.vz = 45;
+    b.vy = atk(s, t) * Math.max(140, div(Math.abs(b.vy) * 3, 10));
+    // A shot near a post is tipped round it for a corner: it reaches the goal line well wide.
+    if (aside > GOAL_HALF / 2) b.vy = -atk(s, t) * div(Math.abs(b.vx) * Math.abs(b.y - gy), 3 * post);
     s.ownerTeam = s.ownerIdx = -1; keeperTouch(s, t); k.cool = 14;
     say(s, 'parry');
     return;
@@ -1327,6 +1495,34 @@ function foul(s: State, t: number, slider: Player, victim: Player) {
   else out(s, f, 'free', x, y, s.event === 'foul' || !s.event ? 'free' : s.event);
 }
 
+/** Sliding man i of team t reaches the ball or takes a man down; true when the whistle goes. */
+function tackle(s: State, t: number, i: number, keeperHasBall: boolean): boolean {
+  const b = s.ball, p = s.teams[t][i];
+  const o = s.ownerTeam === 1 - t ? s.teams[1 - t][s.ownerIdx] : null;
+  // A ball in the keeper's hands cannot be played: a slide into him is always a foul (Law 12).
+  const nearBall = s.ownerTeam !== t && !(o && keeperHasBall) && b.z < 600 && dist2(p, b.x, b.y) < 650 * 650;
+  if (!nearBall) {
+    if (p.played || s.pk) return false;
+    // A man without the ball has to be in his way: brushing past one behind him is nothing.
+    const ahead = (q: Player) => (q.x - p.x) * p.fx + (q.y - p.y) * p.fy > 0;
+    const hit = s.teams[1 - t].find((q) => !q.off && !q.down && !q.slide
+      && dist2(p, q.x, q.y) < (q === o ? HIT_OWNER : HIT_MAN) ** 2 && (q === o || ahead(q)));
+    if (hit && goalBound(s, 1 - t)) { // no whistle takes a goal away: live() gives the foul if none comes
+      s.adv ??= { t, i, v: s.teams[1 - t].indexOf(hit) };
+      p.played = true; hit.down = GOAL_BOUND; hit.fell = 1; // he lies there until it is settled
+    } else if (hit) { foul(s, t, p, hit); return true; }
+    return false;
+  }
+  if (o && rnd(s, 100) < 30 - p.ta * 3) { foul(s, t, p, o); return true; } // mistimed
+  if (offence(s, t, i)) return true;
+  if (o) { o.down = 30; o.fell = 1; }
+  s.ownerTeam = s.ownerIdx = -1; p.played = true;
+  b.vx = div(p.fx * 200, 1000); b.vy = div(p.fy * 200, 1000); b.vz = 20;
+  s.lastTouch = t; s.lastIdx = i; p.cool = 10; s.noHands = false;
+  judge(s);
+  return false;
+}
+
 function contest(s: State) {
   const b = s.ball;
   if (s.release) s.release--;
@@ -1337,36 +1533,14 @@ function contest(s: State) {
   for (let t = 0; t < 2 && s.phase === 'play'; t++) {
     for (let i = 1; i < 11; i++) {
       const p = s.teams[t][i];
-      if (!p.slide || p.off || barred(s, t, i)) continue;
-      const o = s.ownerTeam === 1 - t ? s.teams[1 - t][s.ownerIdx] : null;
-      // A ball in the keeper's hands cannot be played: a slide into him is always a foul (Law 12).
-      const nearBall = s.ownerTeam !== t && !(o && keeperHasBall) && b.z < 600 && dist2(p, b.x, b.y) < 650 * 650;
-      if (!nearBall) {
-        if (p.played || s.pk) continue;
-        // A man without the ball has to be in his way: brushing past one behind him is nothing.
-        const ahead = (q: Player) => (q.x - p.x) * p.fx + (q.y - p.y) * p.fy > 0;
-        const hit = s.teams[1 - t].find((q) => !q.off && !q.down && !q.slide
-          && dist2(p, q.x, q.y) < (q === o ? HIT_OWNER : HIT_MAN) ** 2 && (q === o || ahead(q)));
-        if (hit && goalBound(s, 1 - t)) { // no whistle takes a goal away: live() gives the foul if none comes
-          s.adv ??= { t, i, v: s.teams[1 - t].indexOf(hit) };
-          p.played = true; hit.down = GOAL_BOUND; hit.fell = 1; // he lies there until it is settled
-        } else if (hit) { foul(s, t, p, hit); return; }
-        continue;
-      }
-      if (o && rnd(s, 100) < 30 - p.ta * 3) { foul(s, t, p, o); return; } // mistimed
-      if (offence(s, t, i)) return;
-      if (o) { o.down = 30; o.fell = 1; }
-      s.ownerTeam = s.ownerIdx = -1; p.played = true;
-      b.vx = div(p.fx * 200, 1000); b.vy = div(p.fy * 200, 1000); b.vz = 20;
-      s.lastTouch = t; s.lastIdx = i; p.cool = 10; s.noHands = false;
-      judge(s);
+      if (p.slide && !p.off && !barred(s, t, i) && tackle(s, t, i, keeperHasBall)) return; // a whistle
     }
   }
   if (s.ownerTeam >= 0 && !keeperHasBall && !s.pk) {
     const o = 1 - s.ownerTeam, owner = s.teams[s.ownerTeam][s.ownerIdx];
     for (let i = 1; i < 11; i++) {
       const q = s.teams[o][i];
-      if (q.off || q.down || q.slide || barred(s, o, i) || dist2(q, b.x, b.y) > 420 * 420 || rnd(s, 1000) >= 40 + q.ta * 4 - owner.co * 3) continue;
+      if (q.off || q.down || q.slide || barred(s, o, i) || dist2(q, b.x, b.y) > 420 * 420 || rnd(s, 1000) >= 22 + q.ta * 3 - owner.co * 2) continue;
       owner.cool = 25;
       give(s, o, i);
       break;
