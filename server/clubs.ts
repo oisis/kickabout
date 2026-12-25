@@ -153,6 +153,7 @@ export function clubs(db: DatabaseSync, now = () => Date.now()) {
     (db.prepare('SELECT COUNT(*) AS n FROM ledger WHERE user_id = ? AND kind = ? AND created >= ?').get(user, `reward-${kind}`, startOfDay()) as { n: number }).n;
   /** Pays prize money for a finished match, within the daily limit. Returns the amount paid. */
   function reward(user: number, kind: 'cpu' | 'online', own: number, opp: number, goalsFor: number, goalsAgainst: number, note: string) {
+    if (userName(user) === null) return 0; // the account was deleted during the match
     if (rewardsToday(user, kind) >= E.DAILY_REWARDS[kind]) return 0;
     const amount = E.matchReward(own, opp, goalsFor, goalsAgainst, kind === 'online');
     tx(() => { pay(user, amount, `reward-${kind}`, note); touch(user); });

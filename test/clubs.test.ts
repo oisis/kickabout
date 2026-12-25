@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import type { AddressInfo } from 'node:net';
 import { startServer } from '../server/server.ts';
 import { accounts } from '../server/accounts.ts';
@@ -208,3 +212,51 @@ test('an owner idle for a month loses the club to the computer', () => {
   assert.equal(c.sweep(), 1);
   assert.equal((db.prepare("SELECT owner_id FROM clubs WHERE id = 'pl-x'").get() as any).owner_id, null);
 });
+
+for (const gone of [0, 1]) {
+  test(`side ${gone} deletes his account during a club match: the other owner is still paid`, { timeout: 20_000 }, async (t) => {
+    const { Net } = await import('../src/net.ts');
+    const dir = mkdtempSync(join(tmpdir(), 'kickabout-'));
+    const http = startServer(0, { devLogin: true, db: join(dir, 'test.db') });
+    const nets: InstanceType<typeof Net>[] = [];
+    t.after(() => { for (const n of nets) n.close(); http.closeAllConnections(); http.close(); rmSync(dir, { recursive: true }); });
+    await once(http, 'listening');
+    const port = (http.address() as AddressInfo).port, base = `http://127.0.0.1:${port}`;
+    const owners = [await player(base, 'Ala'), await player(base, 'Bob')];
+    for (const [i, o] of owners.entries()) {
+      assert.equal((await o.call('/me/club', { name: ['North United', 'South United'][i], short: ['NOR', 'SOU'][i] })).status, 200);
+      const code = (await o.call('/me/app-code', {})).data.code;
+      const token = (await (await fetch(`${base}/api/app-token`, { method: 'POST', body: JSON.stringify({ code }) })).json()).token;
+      nets.push(new Net(`ws://127.0.0.1:${port}`, { config: { club: true, minutes: 5 }, token }));
+      while (i === 0 && nets[0].status !== 'waiting') await new Promise((r) => setTimeout(r, 10));
+    }
+    const peers = nets.map((net) => ({ net, s: null as any }));
+    for (const p of peers) p.net.onStart = () => { p.s = newMatch(p.net.seed, onlineMatch(p.net.config).setup); };
+    while (peers.some((p) => !p.s)) await new Promise((r) => setTimeout(r, 10));
+
+    let deleted = false;
+    while (peers.some((p) => p.net.status !== 'closed' && (p.s.phase !== 'end' || p.net.reward === null))) {
+      for (const { net, s } of peers) {
+        while (net.frames.has(s.frame) && s.phase !== 'end') {
+          const k = s.frame;
+          step(s, net.frames.get(k)!);
+          net.frames.delete(k);
+          net.input(k + net.delay, cpuInput(s, net.side));
+        }
+      }
+      if (!deleted && peers[0].s.frame > 600) {
+        deleted = true;
+        assert.equal((await owners[gone].call('/me', undefined, 'DELETE')).status, 200);
+      }
+      await new Promise((r) => setImmediate(r));
+    }
+    assert.deepEqual(nets.map((n) => n.status), ['playing', 'playing'], nets.map((n) => n.message).join(' '));
+    const paid = nets[1 - gone].reward!;
+    assert.ok(paid > 0);
+    assert.equal(nets[gone].reward, 0);
+    assert.equal((await owners[1 - gone].me()).coins, START_COINS + paid);
+    const db = new DatabaseSync(join(dir, 'test.db'));
+    t.after(() => db.close());
+    assert.deepEqual(db.prepare("SELECT amount FROM ledger WHERE kind = 'reward-online'").all().map((r) => r.amount), [paid]);
+  });
+}
