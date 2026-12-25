@@ -9,6 +9,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { DICT } from '../src/lang.ts';
+import { PAUSE_BTN, MIC_BTN } from '../src/input.ts';
 
 const ADB = `${process.env.ANDROID_HOME ?? `${process.env.HOME}/Android/Sdk`}/platform-tools/adb`;
 const SERVER = process.env.SERVER ?? '10.0.2.2:8787'; // e.g. 172.16.0.10:30080/ws for the K3s deployment
@@ -81,6 +82,12 @@ class Device {
   /** A finger tap (touch start/end) at a point. */
   async tapAt(x: number, y: number) {
     await this.touch('touchStart', [{ x, y, id: 1 }]); await sleep(70); await this.touch('touchEnd', []);
+  }
+  /** Taps the pause (or microphone) button of the match screen, below the status bar. */
+  async corner(b = PAUSE_BTN) {
+    const [x, y] = await this.js<number[]>(`(() => { const p = document.body.appendChild(document.createElement('div')); p.style.cssText = 'position:fixed;padding:env(safe-area-inset-top) env(safe-area-inset-right) 0 0';
+      const c = getComputedStyle(p), r = [innerWidth - parseFloat(c.paddingRight), parseFloat(c.paddingTop)]; p.remove(); return r; })()`);
+    await this.tapAt(x + b.x, y + b.y);
   }
   /** Taps the button / row whose text matches (exact, then prefix). */
   async tap(text: string, opts: { sel?: string; translate?: boolean } = {}) {
@@ -201,7 +208,7 @@ async function setOptions(d: Device, lang: string, minutes: string, extra: boole
 }
 
 async function editTeam(d: Device, teamName: string, newName: string, short: string, shirt: string) {
-  await d.tap('Edytory drużyn i taktyk');
+  await d.tap('Edytory');
   await d.choose('Drużyna', teamName, true);
   await d.tap('Edytuj drużynę');
   await d.type('Nazwa', newName);
@@ -237,7 +244,7 @@ async function newTactic(d: Device) {
 
 /** A: friendly, own edited team vs computer, custom tactic and a lineup swap. */
 async function friendly(d: Device, home: string, away: string) {
-  await d.tap('Mecz towarzyski');
+  await d.tap('Zagraj mecz');
   await d.choose('Gospodarze', home, true);
   await d.choose('Goście', away, true);
   await d.choose('Murawa', 'Zależna od pory roku');
@@ -338,7 +345,7 @@ async function backToClub(d: Device) {
 /** "My club": enter the code from the website's account page, then found a club. */
 async function linkAndFound(d: Device, code: string, name: string, short: string) {
   for (let i = 0; i < 3 && !(await d.js<boolean>(`!!document.querySelector('#ui .logo')`)); i++) await d.tap('← Wstecz').catch(() => d.tap('OK')).catch(() => {});
-  await d.tap('Mój klub (online)'); await sleep(1500);
+  await d.tap('Mój klub'); await sleep(1500);
   d.snap('klub-logowanie');
   await d.type('Kod z panelu konta', code);
   await d.tap('Połącz z kontem'); await sleep(2000);
@@ -454,10 +461,10 @@ async function voicePhase(A: Device, B: Device) {
   log(`   ścieżka głosu na A: ${pair}`);
   A.snap('glos'); B.snap('glos');
   stopA(); stopB(); await sleep(800);
-  await A.tapAt(411 - 112, 44); await sleep(400); // the microphone button next to pause
+  await A.corner(MIC_BTN); await sleep(400); // the microphone button under pause
   check('10: mic button mutes', await A.js<boolean>(`kickabout.app.voice.muted`));
   A.snap('glos-wyciszony');
-  await A.tapAt(411 - 44, 44); await sleep(800); // pause → leave the match ends the call
+  await A.corner(); await sleep(800); // pause → leave the match ends the call
   await A.js(`window.confirm = () => true`);
   await A.tap('Wyjdź z meczu'); await sleep(1500);
   check('10: leaving the match ends the call', await A.js<boolean>(`kickabout.app.voice === null`));
@@ -517,7 +524,7 @@ async function multiPhase(A: Device, B: Device) {
   await B.tap('← Wstecz');
   log('13. Klub online z prawdziwego konta na A');
   for (let i = 0; i < 3 && !(await A.js<boolean>(`!!document.querySelector('#ui .logo')`)); i++) await A.tap('← Wstecz').catch(() => A.tap('OK')).catch(() => {});
-  await A.tap('Mój klub (online)'); await sleep(2000);
+  await A.tap('Mój klub'); await sleep(2000);
   if ((await A.screenText()).includes(A.t('Połącz z kontem'))) {
     await A.type('Kod z panelu konta', code);
     await A.tap('Połącz z kontem'); await sleep(2500);
@@ -544,7 +551,7 @@ async function multiPhase(A: Device, B: Device) {
   await A.tap('Dalej').catch(() => {}); await B.tap('Dalej').catch(() => {});
   await sleep(1500);
   for (let i = 0; i < 3 && !(await A.js<boolean>(`!!document.querySelector('#ui .logo')`)); i++) await A.tap('← Wstecz').catch(() => A.tap('OK')).catch(() => {});
-  await A.tap('Mój klub (online)'); await sleep(2500);
+  await A.tap('Mój klub'); await sleep(2500);
   const after = await coinsOnScreen(A);
   check('13: club balance grew', after > coins, `${coins} → ${after}`);
   A.snap('klub-po-meczu');
@@ -568,8 +575,9 @@ async function main() {
 
   log('1. Konfiguracja aplikacji i drużyn');
   await Promise.all([setOptions(A, 'pl', '5 min', false), setOptions(B, 'en', '5 min', false)]);
-  const pickTeam = (d: Device, i: number) => d.js<string>(`(async () => { document.querySelectorAll('#ui nav button')[4].click(); await new Promise((r) => setTimeout(r, 200));
-    const n = document.querySelectorAll('#ui select')[0].options[${i}].text; document.querySelector('#ui .row button.ghost').click(); return n; })()`);
+  const click = (d: Device, name: string) => `[...document.querySelectorAll('#ui button')].find((b) => b.textContent.startsWith(${JSON.stringify(d.t(name))})).click();`;
+  const pickTeam = (d: Device, i: number) => d.js<string>(`(async () => { ${click(d, 'Edytory')} await new Promise((r) => setTimeout(r, 200));
+    const n = document.querySelectorAll('#ui select')[0].options[${i}].text; ${click(d, '← Wstecz')} return n; })()`);
   const [origA, origB] = [await pickTeam(A, 0), await pickTeam(B, 13)];
   await Promise.all([
     (async () => { await editTeam(A, origA, 'Orły Kopanki', 'ORK', '#ff6600'); await newTactic(A); })(),
@@ -577,8 +585,8 @@ async function main() {
   ]);
 
   log('2. Mecz towarzyski (A) i mecz ligowy (B) równolegle');
-  const awayA = await A.js<string>(`(async () => { document.querySelectorAll('#ui nav button')[0].click(); await new Promise((r) => setTimeout(r, 200));
-    const n = document.querySelectorAll('#ui select')[2].options[5].text; document.querySelector('#ui .row button.ghost').click(); return n; })()`);
+  const awayA = await A.js<string>(`(async () => { ${click(A, 'Zagraj mecz')} await new Promise((r) => setTimeout(r, 200));
+    const n = document.querySelectorAll('#ui select')[2].options[5].text; ${click(A, '← Wstecz')} return n; })()`);
   await Promise.all([friendly(A, 'Orły Kopanki', awayA), league(B)]);
 
   log('3. Online: pokój A (własna drużyna) ↔ B dołącza kodem');
@@ -594,18 +602,20 @@ async function main() {
   let stopA = startPlaying(A), stopB = startPlaying(B);
   await sleep(30_000);
   stopA(); stopB(); await sleep(1200);
-  await A.tapAt(411 - 44, 44); // pause button on the pitch
+  await A.corner(); // pause button on the pitch
   await waitFor('3: pause on both', 5_000, async () => (await A.state()).paused && (await B.state()).paused);
   A.snap('pauza'); B.snap('pauza');
-  await B.tap('Zmiany i taktyka{0}'.replace('{0}', ''));
-  await B.tap(await B.js<string>(`document.querySelectorAll('#ui tbody tr')[9].textContent.trim()`), { sel: 'tbody tr', translate: false });
-  await B.tap(await B.js<string>(`document.querySelectorAll('#ui tbody tr')[12].textContent.trim()`), { sel: 'tbody tr', translate: false });
+  await B.tap(B.t('Zmiany i taktyka{0}').replace('{0}', ''), { translate: false });
+  for (const sel of ['.pitch button:nth-of-type(10)', '.bench li:nth-child(2) button']) await B.tap(await B.js<string>(`document.querySelector('#ui ${sel}').textContent.trim()`), { sel, translate: false });
+  await B.tap('Zrób zmianę');
   B.snap('zmiana');
-  await waitFor('3: substitution on both', 5_000, async () => (await A.state()).subsLeft[1] === 4 && (await B.state()).subsLeft[1] === 4);
-  check('3: substitution on both', (await A.state()).subsLeft[1] === 4);
-  await B.tap('Gotowe'); await B.tap('Wznów');
+  // Made at once when play has stopped, else it waits for the next stoppage.
+  const asked = (d: Device) => d.js<boolean>(`(() => { const s = kickabout.app.run.s; return s.subsLeft[1] === 4 || s.pending?.[1].length === 1; })()`);
+  if (await waitFor('3: substitution on both', 5_000, async () => (await asked(A)) && (await asked(B)))) check('3: substitution on both', true);
+  await B.tap('← Wstecz'); await B.tap('Wznów');
   await waitFor('3: resumed on both', 5_000, async () => !(await A.state()).paused && !(await B.state()).paused);
   await bothFinish('online-pokoj', A, B);
+  check('3: substitution made', (await A.state()).subsLeft[1] === 4);
 
   log('4. Online: szybka gra, B czeka z dogrywką i karnymi');
   await sleep(1500);
@@ -618,7 +628,7 @@ async function main() {
 
   log('5. Najlepsze momenty');
   await sleep(1500);
-  await A.tap('Najlepsze momenty');
+  await A.tap('Powtórki');
   A.snap('momenty');
   const goals = await A.js<number>(`document.querySelectorAll('#ui ul.list li').length`);
   check('5: highlights list', true, `${goals} saved goals`);
@@ -627,7 +637,7 @@ async function main() {
   log('6. Odnośnik do strony www z menu aplikacji');
   await waitFor('6: replay finished', 60_000, async () => !(await A.js<boolean>(`document.querySelector('#ui').hidden`)));
   for (let i = 0; i < 3 && !(await A.js<boolean>(`!!document.querySelector('#ui .logo')`)); i++) await A.tap('← Wstecz').catch(() => {});
-  await A.tap('Strona www i konto');
+  await A.tap('Konto');
   await sleep(5000);
   const top = adb(SERIAL_A, 'shell', 'dumpsys', 'activity', 'activities');
   const resumed = top.match(/topResumedActivity=.*? ([\w.]+)\//)?.[1] ?? '?';
