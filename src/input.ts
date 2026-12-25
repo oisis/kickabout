@@ -71,9 +71,9 @@ export class Controls {
       if (Math.hypot(e.clientX - (innerWidth + PAUSE_BTN.x), e.clientY - PAUSE_BTN.y) < PAUSE_BTN.r + 10) return this.onPause();
       if (this.onMic && Math.hypot(e.clientX - (innerWidth + MIC_BTN.x), e.clientY - MIC_BTN.y) < MIC_BTN.r + 8) return this.onMic();
       el.setPointerCapture(e.pointerId);
-      if (e.clientX > innerWidth * 0.55) {
-        // Right side: whichever button is nearer.
-        const d = (b: { x: number; y: number }) => Math.hypot(e.clientX - (innerWidth + b.x), e.clientY - (innerHeight + b.y));
+      const d = (b: { x: number; y: number }) => Math.hypot(e.clientX - (innerWidth + b.x), e.clientY - (innerHeight + b.y));
+      // Right side: whichever button is nearer. On a narrow phone PASS reaches into the left side.
+      if (e.clientX > innerWidth * 0.55 || d(PASS_BTN) <= PASS_BTN.r) {
         const shot = d(SHOT_BTN) <= d(PASS_BTN);
         (shot ? this.shots : this.passes).add(e.pointerId);
         this.tapped |= shot ? SHOT : PASS;
