@@ -13,13 +13,13 @@
     "apk": "npm run build && cap sync android && cd android && ./gradlew --quiet assembleDebug assembleRelease && mkdir -p ../apk && (cp app/build/outputs/apk/release/app-release.apk ../apk/kickabout.apk 2>/dev/null || cp app/build/outputs/apk/debug/app-debug.apk ../apk/kickabout.apk)"
   },
   "devDependencies": {
-    "@capacitor/cli": "^8.6.0",
+    "@capacitor/cli": "^8.7.2",
     "typescript": "^7.0.2",
-    "vite": "^8.3.6"
+    "vite": "^8.4.6"
   },
   "dependencies": {
-    "@capacitor/android": "^8.6.0",
-    "@capacitor/core": "^8.6.0",
-    "ws": "^8.22.1"
+    "@capacitor/android": "^8.7.2",
+    "@capacitor/core": "^8.7.2",
+    "ws": "^8.23.4"
   }
 }
