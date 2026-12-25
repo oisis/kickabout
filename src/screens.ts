@@ -1,5 +1,5 @@
 // Menu screens. Each function renders one screen into the #ui overlay.
-import { FORMATIONS, PITCHES, CMD_SUB, CMD_TACTIC, cmd, lineOf, minute, subAllowed, type State } from './sim.ts';
+import { FORMATIONS, PITCHES, CMD_SUB, CMD_TACTIC, cmd, lineOf, minute, subAllowed, tooFew, type State } from './sim.ts';
 import { TEAMS, POS, LEAGUE_COUNTRIES, leagueLabel, type TeamDef, team, rating, pickLineup, onlineMatch } from './data.ts';
 import { type MatchRun, type Side, makeSpec, choosePitch } from './match.ts';
 import { type Options, options, saveOptions, minuteOptions, MATCH_MINUTES, highlights, deleteHighlight, addHighlights, playable, download, upload, customTeams, customTactics, type Highlight } from './store.ts';
@@ -189,6 +189,7 @@ export function fullTime(app: App, run: MatchRun, next: () => void) {
   show(
     title(tr('Koniec meczu')),
     h('div', { className: 'score' }, `${info.names[0]} ${s.score[0]} : ${s.score[1]} ${info.names[1]}`),
+    ...[0, 1].filter((t) => tooFew(s, t)).map((t) => h('p', { className: 'sub' }, tr('Walkower: {0} ma mniej niż 7 zawodników', info.names[t]))),
     s.so && h('p', { className: 'sub' }, `rzuty karne ${s.so.goals[0]}:${s.so.goals[1]}`),
     timeline(s, info.players),
     table(['', info.shorts[0], info.shorts[1]], statRows(s).map(([l, a, b]) => [l, a, b])),

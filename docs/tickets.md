@@ -51,7 +51,7 @@ Status: approved 2026-12-25.
 - [ ] T3.4: Offside (Law 11) with an indirect free kick, a whistle and the one-word label from T7.5. Files: `src/sim.ts`, `src/ai.ts`, `src/match.ts`, `src/i18n.ts`, `src/lang.ts`, tests. Done when: tests cover offside, level, own half, throw-in, corner, goal kick and a rebound off the keeper. Needs T2.2, T3.3.
 - [ ] T3.5: Slides on a player without the ball, or on the keeper, are fouls (Law 12). Files: `src/sim.ts`, tests. Done when: both cases give a foul, and fouls per match stay near today's 6.6.
 - [ ] T3.6: Cards depend on the foul: red for stopping a clear chance outside the area, yellow inside it; otherwise reds are rare. Files: `src/sim.ts`, tests. Done when: both cases are tested, and there are at most 0.5 reds per 20-minute match.
-- [ ] T3.7: A team with fewer than seven players loses the match 0:3 (Law 3). Files: `src/sim.ts`, `src/screens.ts`, `src/lang.ts`, tests. Done when: the fifth red card ends the match, and the crash with only a keeper left is gone.
+- [x] T3.7: (brought forward to 2.6.0: the crash could stop the server) A team with fewer than seven players loses the match 0:3 (Law 3). Files: `src/sim.ts`, `src/screens.ts`, `src/lang.ts`, tests. Done when: the fifth red card ends the match, and the crash with only a keeper left is gone.
 
 ## Group 4: Substitutions, shoot-out, competitions (branch: feature/match-engine-3)
 

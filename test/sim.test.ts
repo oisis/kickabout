@@ -788,3 +788,27 @@ test('shoot-out: the kick goes forward, the keeper is on his line and the others
     }
   }
 });
+
+test('the fifth red card ends the match 0:3; four do not, and a worse score stands', () => {
+  const sentOff = (seed: number, gone: number, score: [number, number]) => {
+    const s = newMatch(seed, setup({ penalties: true, extraTime: true })), slider = s.teams[0][9], victim = s.teams[1][5];
+    s.phase = 'play'; s.score = score;
+    for (let i = 1; i <= gone; i++) Object.assign(s.teams[0][i], { off: 1, x: -4 * M });
+    s.teams.flat().forEach((p) => { if (!p.off) Object.assign(p, { x: 2 * M, y: H / 2, yel: 1 }); });
+    Object.assign(victim, { x: W / 2, y: H / 2, fx: 0, fy: -1000 });
+    s.ownerTeam = 1; s.ownerIdx = 5; s.lastTouch = 1; s.lastIdx = 5;
+    Object.assign(slider, { x: W / 2, y: H / 2 + 450, slide: 10, fx: 0, fy: 1000 }); // behind him, not at the ball
+    step(s, [0, 0]);
+    return s.stats.red[0] ? s : null;
+  };
+  const cards = (gone: number, score: [number, number]) => [...Array(60).keys()].map((i) => sentOff(i + 1, gone, [...score])).filter((s) => s !== null);
+  const fifth = cards(4, [2, 1]), fourth = cards(3, [2, 1]), worse = cards(4, [0, 5]);
+  assert.ok(fifth.length > 3 && fourth.length > 3 && worse.length > 3, `${fifth.length} ${fourth.length} ${worse.length} red cards`);
+  for (const s of fifth) {
+    assert.deepEqual([s.phase, s.score], ['end', [0, 3]]);
+    for (let f = 0; f < 600; f++) step(s, [0, 0]);
+    assert.deepEqual([s.phase, s.score], ['end', [0, 3]], 'and stays ended');
+  }
+  for (const s of fourth) assert.deepEqual([s.phase, s.score], ['out', [2, 1]]);
+  for (const s of worse) assert.deepEqual([s.phase, s.score], ['end', [0, 5]]);
+});

@@ -954,6 +954,17 @@ function onTarget(s: State, t: number) {
   s.stats.shots[t] = Math.max(s.stats.shots[t], s.stats.onTarget[t]);
 }
 
+/** Law 3: a match does not go on when a team has fewer than seven players. */
+export const tooFew = (s: State, t: number) => s.teams[t].filter((p) => !p.off).length < 7;
+
+/** The team loses 0:3, or by the score of the moment if that is at least as bad for it. */
+function forfeit(s: State, t: number) {
+  if (s.score[1 - t] - s.score[t] < 3) { s.score[t] = 0; s.score[1 - t] = 3; }
+  placeBall(s, W / 2, H / 2);
+  s.phase = 'end';
+  say(s, 'end');
+}
+
 function foul(s: State, t: number, slider: Player, victim: Player) {
   const f = 1 - t, b = s.ball;
   s.stats.fouls[t]++;
@@ -972,6 +983,7 @@ function foul(s: State, t: number, slider: Player, victim: Player) {
     book(0, 0);
     say(s, 'yellow');
   } else say(s, 'foul');
+  if (tooFew(s, t)) return forfeit(s, t);
   const gy = ownGoalY(s, t);
   const inBox = Math.abs(b.x - W / 2) < BOX_HALF && Math.abs(b.y - gy) < BOX_DEPTH;
   const x = clamp(b.x, M, W - M), y = clamp(b.y, M, H - M);
