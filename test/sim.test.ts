@@ -202,6 +202,36 @@ test('Law 12: a keeper is fouled by a slide with or without the ball in his hand
   assert.ok(won > 10, `${won}`);
 });
 
+/** Team 0's man 9 runs at team 1's goal (y = 0) with the ball, `y` from it, and is fouled; 200 random draws. */
+function chances(y: number, meddle?: Parameters<typeof lateSlide>[3]): State[] {
+  return [...Array(200).keys()].map((i) => lateSlide(W / 2, y, 9, (s, v, p) => {
+    Object.assign(s, { rng: (i + 1) * 7919, ownerIdx: 9, lastIdx: 9 });
+    v.fy = -1000; p.ta = -30; // a sure mistimed tackle
+    Object.assign(s.ball, { x: v.x, y: v.y - 360 });
+    meddle?.(s, v, p);
+  }));
+}
+const reds = (all: State[]) => all.filter((s) => s.stats.red[1]).length;
+
+test('Law 12: denying an obvious chance is a red outside the area, a yellow and a penalty inside it', () => {
+  for (const s of chances(25 * M)) assert.deepEqual([s.stats.fouls[1], s.stats.red[1], s.stats.yellow[1], s.restart?.type], [1, 1, 0, 'free']);
+  for (const s of chances(10 * M)) assert.deepEqual([s.stats.red[1], s.stats.yellow[1], s.restart?.type], [0, 1, 'penalty']);
+  for (const s of chances(10 * M, (_s, _v, p) => { p.yel = 1; })) assert.deepEqual([s.stats.red[1], s.stats.yellow[1], s.restart?.type], [1, 1, 'penalty']);
+});
+
+test('Law 12: a covered man, a man in midfield or facing away, and a man without the ball are no obvious chance', () => {
+  const cases: [string, State[]][] = [
+    ['covered', chances(25 * M, (s) => { Object.assign(s.teams[1][2], { x: W / 2 + 3 * M, y: 15 * M }); })],
+    ['midfield', chances(H / 2)],
+    ['facing away', chances(25 * M, (_s, v) => { v.fy = 1000; })],
+    ['off the ball', [...Array(200).keys()].map((i) => lateSlide(W / 2, 25 * M, 9, (s) => { s.rng = (i + 1) * 7919; }))],
+  ];
+  for (const [name, all] of cases) {
+    assert.ok(all.every((s) => s.stats.fouls[1] === 1), name);
+    assert.ok(reds(all) <= 4, `${name}: ${reds(all)} reds`);
+  }
+});
+
 test('aftertouch: holding sideways after a kick curves the ball, pulling back lifts it', () => {
   const kickAndHold = (stick: number) => {
     const s = newMatch(11, setup());
@@ -875,7 +905,7 @@ test('the fifth red card ends the match 0:3; four do not, and a worse score stan
     step(s, [0, 0]);
     return s.stats.red[0] ? s : null;
   };
-  const cards = (gone: number, score: [number, number]) => [...Array(60).keys()].map((i) => sentOff(i + 1, gone, [...score])).filter((s) => s !== null);
+  const cards = (gone: number, score: [number, number]) => [...Array(200).keys()].map((i) => sentOff(i + 1, gone, [...score])).filter((s) => s !== null);
   const fifth = cards(4, [2, 1]), fourth = cards(3, [2, 1]), worse = cards(4, [0, 5]);
   assert.ok(fifth.length > 3 && fourth.length > 3 && worse.length > 3, `${fifth.length} ${fourth.length} ${worse.length} red cards`);
   for (const s of fifth) {

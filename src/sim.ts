@@ -155,6 +155,8 @@ export const ownGoalY = (s: State, t: number) => (s.sides[t] === -1 ? H : 0);
 const GRAVITY = 3, REACH = 520, PASS_MAX_HOLD = 9, STRIKER = 10;
 /** How near a slide must come to take a man down: the man with the ball, any other (less, so chasing stays clean). */
 const HIT_OWNER = 500, HIT_MAN = 400;
+/** An obvious chance (Law 12): this near the goal line, and no covering man nearer it this close across the pitch. */
+const DOGSO_DEPTH = 30 * M, DOGSO_COVER = 15 * M;
 const RESTART_WAIT = 5 * TICK_HZ;
 const LEGAL_WAIT = 3 * TICK_HZ; // longest extra pause for the taker to reach the ball and opponents to walk away
 const LEGAL_PAD = 200; // walking targets lie this far inside the legal zone: steer() stops 160 short
@@ -1060,27 +1062,39 @@ function forfeit(s: State, t: number) {
   say(s, 'end');
 }
 
+/** DOGSO: the victim has the ball, faces team t's goal from near and central, and only the keeper is left to stop him. */
+function obviousChance(s: State, t: number, slider: Player, victim: Player): boolean {
+  const a = atk(s, 1 - t);
+  return s.ownerTeam === 1 - t && s.ownerIdx > 0 && s.teams[1 - t][s.ownerIdx] === victim && victim.fy * a > 0
+    && Math.abs(victim.y - ownGoalY(s, t)) < DOGSO_DEPTH && Math.abs(victim.x - W / 2) < BOX_HALF
+    && !s.teams[t].some((q, i) => i > 0 && q !== slider && !q.off && !q.down
+      && (q.y - victim.y) * a > 0 && Math.abs(q.x - victim.x) < DOGSO_COVER);
+}
+
 function foul(s: State, t: number, slider: Player, victim: Player) {
   const f = 1 - t;
   s.stats.fouls[t]++;
   victim.down = 45; victim.fell = 1;
-  const r = rnd(s, 100);
+  const gy = ownGoalY(s, t);
+  const inBox = Math.abs(victim.x - W / 2) < BOX_HALF && Math.abs(victim.y - gy) < BOX_DEPTH; // where it happened, not where the ball is
+  // A slide is an attempt to play the ball: DOGSO giving a penalty is only a yellow.
+  const dogso = obviousChance(s, t, slider, victim), r = rnd(s, 1000);
+  const straight = dogso ? !inBox : r < 3;
+  const booked = !straight && (dogso || r < 100);
   const book = (red: number, second: number) => (s.stats.cards ??= []).push( // ??=: highlights saved before cards were recorded
     { t, n: slider.n, min: Math.max(1, minute(s)), red, second });
-  if (r < 6 || (r < 28 && slider.yel > 0)) {
-    if (r >= 6) s.stats.yellow[t]++;
+  if (straight || (booked && slider.yel > 0)) {
+    if (booked) s.stats.yellow[t]++;
     s.stats.red[t]++;
-    book(1, r >= 6 ? 1 : 0);
+    book(1, booked ? 1 : 0);
     slider.off = 1; slider.x = -4 * M; slider.vx = slider.vy = slider.ax = slider.ay = 0; slider.slide = 0;
     say(s, 'red');
-  } else if (r < 28) {
+  } else if (booked) {
     slider.yel++; s.stats.yellow[t]++;
     book(0, 0);
     say(s, 'yellow');
   } else say(s, 'foul');
   if (tooFew(s, t)) return forfeit(s, t);
-  const gy = ownGoalY(s, t);
-  const inBox = Math.abs(victim.x - W / 2) < BOX_HALF && Math.abs(victim.y - gy) < BOX_DEPTH; // where it happened, not where the ball is
   const x = clamp(victim.x, M, W - M), y = clamp(victim.y, M, H - M);
   if (inBox) out(s, f, 'penalty', W / 2, gy + atk(s, t) * PEN_SPOT, 'penalty');
   else out(s, f, 'free', x, y, s.event === 'foul' || !s.event ? 'free' : s.event);
