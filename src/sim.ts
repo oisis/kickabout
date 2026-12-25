@@ -75,6 +75,7 @@ export interface Player extends Skills {
   ax: number; ay: number; // actual velocity (pitch grip blends towards wanted)
   fx: number; fy: number; // facing ×1000
   slide: number; down: number; cool: number;
+  played?: boolean; // this slide has played the ball: running on into a man is no foul
   fell: number; // 1 = knocked over (lies head first), 0 = getting up after own slide (feet first)
   yel: number; off: number; // yellow cards, sent off
 }
@@ -152,6 +153,8 @@ const dist2 = (p: { x: number; y: number }, x: number, y: number) => (p.x - x) *
 export const atk = (s: State, t: number) => s.sides[t];
 export const ownGoalY = (s: State, t: number) => (s.sides[t] === -1 ? H : 0);
 const GRAVITY = 3, REACH = 520, PASS_MAX_HOLD = 9, STRIKER = 10;
+/** How near a slide must come to take a man down: the man with the ball, any other (less, so chasing stays clean). */
+const HIT_OWNER = 500, HIT_MAN = 400;
 const RESTART_WAIT = 5 * TICK_HZ;
 const LEGAL_WAIT = 3 * TICK_HZ; // longest extra pause for the taker to reach the ball and opponents to walk away
 const LEGAL_PAD = 200; // walking targets lie this far inside the legal zone: steer() stops 160 short
@@ -797,7 +800,7 @@ function control(s: State, t: number, p: Player, inp: number) {
   if (inp & KICK) {
     if (!locked || !(prev & KICK) || s.hold[t]) s.hold[t]++; // a button held since before the whistle does not kick
     if (!(prev & KICK) && !own && s.ownerTeam !== t && !s.pk && !restartWaits(s)) {
-      p.slide = 18; p.vx = div(p.fx * 190, 1000); p.vy = div(p.fy * 190, 1000);
+      p.slide = 18; p.played = false; p.vx = div(p.fx * 190, 1000); p.vy = div(p.fy * 190, 1000);
     }
   } else {
     if (prev & KICK && own && s.hold[t]) {
@@ -1058,7 +1061,7 @@ function forfeit(s: State, t: number) {
 }
 
 function foul(s: State, t: number, slider: Player, victim: Player) {
-  const f = 1 - t, b = s.ball;
+  const f = 1 - t;
   s.stats.fouls[t]++;
   victim.down = 45; victim.fell = 1;
   const r = rnd(s, 100);
@@ -1077,8 +1080,8 @@ function foul(s: State, t: number, slider: Player, victim: Player) {
   } else say(s, 'foul');
   if (tooFew(s, t)) return forfeit(s, t);
   const gy = ownGoalY(s, t);
-  const inBox = Math.abs(b.x - W / 2) < BOX_HALF && Math.abs(b.y - gy) < BOX_DEPTH;
-  const x = clamp(b.x, M, W - M), y = clamp(b.y, M, H - M);
+  const inBox = Math.abs(victim.x - W / 2) < BOX_HALF && Math.abs(victim.y - gy) < BOX_DEPTH; // where it happened, not where the ball is
+  const x = clamp(victim.x, M, W - M), y = clamp(victim.y, M, H - M);
   if (inBox) out(s, f, 'penalty', W / 2, gy + atk(s, t) * PEN_SPOT, 'penalty');
   else out(s, f, 'free', x, y, s.event === 'foul' || !s.event ? 'free' : s.event);
 }
@@ -1093,15 +1096,23 @@ function contest(s: State) {
   for (let t = 0; t < 2 && s.phase === 'play'; t++) {
     for (let i = 1; i < 11; i++) {
       const p = s.teams[t][i];
-      if (!p.slide || p.off || barred(s, t, i) || s.ownerTeam === t || keeperHasBall) continue;
-      const nearBall = b.z < 600 && dist2(p, b.x, b.y) < 650 * 650;
-      const o = s.ownerTeam >= 0 ? s.teams[s.ownerTeam][s.ownerIdx] : null;
-      if (o && !nearBall && dist2(p, o.x, o.y) < 500 * 500) { foul(s, t, p, o); return; }
-      if (!nearBall) continue;
+      if (!p.slide || p.off || barred(s, t, i)) continue;
+      const o = s.ownerTeam === 1 - t ? s.teams[1 - t][s.ownerIdx] : null;
+      // A ball in the keeper's hands cannot be played: a slide into him is always a foul (Law 12).
+      const nearBall = s.ownerTeam !== t && !(o && keeperHasBall) && b.z < 600 && dist2(p, b.x, b.y) < 650 * 650;
+      if (!nearBall) {
+        if (p.played || s.pk) continue;
+        // A man without the ball has to be in his way: brushing past one behind him is nothing.
+        const ahead = (q: Player) => (q.x - p.x) * p.fx + (q.y - p.y) * p.fy > 0;
+        const hit = s.teams[1 - t].find((q) => !q.off && !q.down && !q.slide
+          && dist2(p, q.x, q.y) < (q === o ? HIT_OWNER : HIT_MAN) ** 2 && (q === o || ahead(q)));
+        if (hit) { foul(s, t, p, hit); return; }
+        continue;
+      }
       if (o && rnd(s, 100) < 30 - p.ta * 3) { foul(s, t, p, o); return; } // mistimed
       if (offence(s, t, i)) return;
       if (o) { o.down = 30; o.fell = 1; }
-      s.ownerTeam = s.ownerIdx = -1;
+      s.ownerTeam = s.ownerIdx = -1; p.played = true;
       b.vx = div(p.fx * 260, 1000); b.vy = div(p.fy * 260, 1000); b.vz = 20;
       s.lastTouch = t; s.lastIdx = i; p.cool = 10; s.noHands = false;
       judge(s);
