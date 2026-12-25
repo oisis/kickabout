@@ -25,6 +25,7 @@ export const VERSION: string = pkg.version;
 const DELAY = 6; // input delay in ticks (100 ms at 60 Hz)
 const MAX_AHEAD = 600; // 10 s of buffered inputs before we give up on a lagging peer
 const HEARTBEAT_MS = 30_000; // ping every socket; one that misses a pong is gone (half-open behind proxies)
+const MAX_BACKLOG = 1 << 20; // bytes queued for one player; more means he is not reading
 
 interface Match {
   players: WebSocket[]; inputs: Map<number, number>[]; next: number; hashes: Map<number, number>;
@@ -38,7 +39,11 @@ interface Match {
 }
 
 const log = (...a: unknown[]) => console.log(new Date().toISOString(), ...a);
-const send = (ws: WebSocket, msg: object) => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg)); };
+const send = (ws: WebSocket, msg: object) => {
+  if (ws.readyState !== WebSocket.OPEN) return;
+  if (ws.bufferedAmount > MAX_BACKLOG) return ws.terminate(); // 'close' comes later and ends his match
+  ws.send(JSON.stringify(msg));
+};
 const isTick = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
 
 /** The join settings the server keeps and passes on: known fields only, validated once, here. */

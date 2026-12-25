@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join as joinPath } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { AddressInfo } from 'node:net';
+import { WebSocket as ServerSocket } from 'ws';
 import { startServer } from '../server/server.ts';
 import { SIM_VERSION } from '../src/sim.ts';
 import { TEAMS } from '../src/data.ts';
@@ -149,13 +150,21 @@ async function hostile(t: TestContext) {
 // The timeout makes a message that never arrives a failure instead of a hang.
 const LIMIT = { timeout: 5000 };
 
-test('JSON that is not an object is ignored', LIMIT, async (t) => {
+test('JSON that is not an object is ignored, before a join and during a match', LIMIT, async (t) => {
   const { join, healthy } = await hostile(t);
+  const junk = ['null', '1', '"x"', '[]'];
   const a = join();
+  a.ws.onopen = () => { // on a fresh socket: one that has a role already is not listened to anyway
+    for (const raw of junk) a.ws.send(raw);
+    a.send({ t: 'join', sim: SIM_VERSION });
+  };
   assert.equal((await a.next()).t, 'wait');
-  for (const raw of ['null', '1', '"x"', '[]']) a.ws.send(raw);
-  join(); // the sender is still in the lobby
+  const b = join();
   assert.equal((await a.next()).t, 'start');
+  assert.equal((await b.next()).t, 'start');
+  for (const raw of junk) a.ws.send(raw);
+  for (const p of [a, b]) p.send({ t: 'in', k: 0, b: 0 });
+  assert.equal((await b.next()).t, 'f');
   await healthy();
 });
 
@@ -311,4 +320,19 @@ test('a refused socket is not listened to while it closes', LIMIT, async (t) => 
   assert.equal((await fan.next()).why, 'no-match');
   await pause();
   assert.match(await (await fetch(`http://127.0.0.1:${port}/metrics`)).text(), /watch_requests_total\{result="refused"\} 1\n/);
+});
+
+test('a player who does not read is cut off and his opponent is told', LIMIT, async (t) => {
+  const { join } = await hostile(t);
+  const a = join();
+  assert.equal((await a.next()).t, 'wait');
+  const b = join();
+  assert.equal((await a.next()).t, 'start');
+  assert.equal((await b.next()).t, 'start');
+  // Filling real socket buffers takes megabytes: pretend instead. The host is sent each frame first.
+  let stuck: ServerSocket | undefined;
+  t.mock.getter(ServerSocket.prototype, 'bufferedAmount', function (this: ServerSocket) { return (stuck ??= this) === this ? 2 << 20 : 0; });
+  for (const p of [b, a]) p.send({ t: 'in', k: 0, b: 0 });
+  assert.equal((await b.next()).t, 'f'); // the loop goes on past the dropped socket
+  assert.deepEqual(await b.next(), { t: 'bye', why: 'opponent-left' });
 });
