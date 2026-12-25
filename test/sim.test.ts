@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { newMatch, step, cmd, W, H, M, CIRCLE_R, PEN_SPOT, BALL_R, LINE_HALF, BOX_HALF, BOX_DEPTH, GOAL_HALF, KICK, UP, DOWN, LEFT, RIGHT, CMD_PAUSE, CMD_SUB, offsideLine, type State, type MatchSetup } from '../src/sim.ts';
+import { newMatch, step, cmd, W, H, M, CIRCLE_R, PEN_SPOT, BALL_R, LINE_HALF, BOX_HALF, BOX_DEPTH, GOAL_HALF, KICK, UP, DOWN, LEFT, RIGHT, CMD_PAUSE, CMD_SUB, offsideLine, stoppage, type State, type MatchSetup } from '../src/sim.ts';
 import { cpuInput } from '../src/ai.ts';
 import { TEAMS, teamSetup } from '../src/data.ts';
+import type { MatchRun } from '../src/match.ts';
 
 const setup = (o: Partial<MatchSetup> = {}): MatchSetup => ({
   teams: [teamSetup(TEAMS[0]), teamSetup(TEAMS[1])], minutes: 2, extraTime: false, penalties: false, pitch: 4, ...o,
@@ -100,8 +101,8 @@ test('pause and substitution commands change state deterministically', () => {
 test('substitutions follow IFAB Law 3: 5 players, 3 stoppages, half-time free, +1 of each in extra time', () => {
   const s = newMatch(7, setup({ minutes: 5, extraTime: true }));
   // Like the game: pause, substitute, resume (the clock stands still in a pause).
-  const sub = (...outs: number[]) => { step(s, [cmd(CMD_PAUSE), 0]); for (const o of outs) step(s, [cmd(CMD_SUB, o, s.bench[0][0]), 0]); step(s, [cmd(CMD_PAUSE), 0]); };
-  const play = (frames: number) => { for (let i = 0; i < frames && s.phase !== 'end'; i++) step(s, [cpuInput(s, 0), cpuInput(s, 1)]); };
+  const sub = (...outs: number[]) => { throwIn(s); step(s, [cmd(CMD_PAUSE), 0]); for (const o of outs) step(s, [cmd(CMD_SUB, o, s.bench[0][0]), 0]); step(s, [cmd(CMD_PAUSE), 0]); };
+  const play = (frames: number) => { for (let i = 0; i < frames && s.phase !== 'end'; i++) noSubs(s); };
   sub(2); // before kick-off: free
   assert.deepEqual([s.subsLeft[0], s.subWindows[0]], [4, 3]);
   play(600);
@@ -116,19 +117,112 @@ test('substitutions follow IFAB Law 3: 5 players, 3 stoppages, half-time free, +
 
   // Windows run out before players do: a fourth stoppage is refused.
   const t = newMatch(8, setup({ minutes: 5 }));
-  const subT = (out: number) => { step(t, [cmd(CMD_PAUSE), 0]); step(t, [cmd(CMD_SUB, out, t.bench[0][0]), 0]); step(t, [cmd(CMD_PAUSE), 0]); };
-  for (const out of [2, 3, 4]) { for (let i = 0; i < 600; i++) step(t, [cpuInput(t, 0), cpuInput(t, 1)]); subT(out); }
+  const subT = (out: number) => { throwIn(t); step(t, [cmd(CMD_PAUSE), 0]); step(t, [cmd(CMD_SUB, out, t.bench[0][0]), 0]); step(t, [cmd(CMD_PAUSE), 0]); };
+  for (const out of [2, 3, 4]) { for (let i = 0; i < 600; i++) noSubs(t); subT(out); }
   assert.deepEqual([t.subsLeft[0], t.subWindows[0]], [2, 0]);
-  for (let i = 0; i < 600; i++) step(t, [cpuInput(t, 0), cpuInput(t, 1)]);
+  for (let i = 0; i < 600; i++) noSubs(t);
   const n5 = t.teams[0][5].n;
   subT(5);
   assert.equal(t.teams[0][5].n, n5, 'no fourth stoppage');
-  while (t.phase !== 'half' && t.phase !== 'end') step(t, [cpuInput(t, 0), cpuInput(t, 1)]);
+  while (t.phase !== 'half' && t.phase !== 'end') noSubs(t);
   if (t.phase === 'half') { subT(5); assert.notEqual(t.teams[0][5].n, n5, 'half-time does not count'); }
 
   // Extra time: one more substitution and one more stoppage.
   while (s.period < 2 && s.phase !== 'end') play(60);
   if (s.period === 2) assert.deepEqual([s.subsLeft[0], s.subWindows[0]], [1, 1]);
+});
+
+/** Both teams played by the computer, which leaves the changes to the test. */
+const noSubs = (s: State) => step(s, [cpuInput(s, 0, false), cpuInput(s, 1, false)]);
+const toStoppage = (s: State) => { while (!stoppage(s)) noSubs(s); };
+/** Puts the ball out of play now, if it is in play. */
+const throwIn = (s: State) => {
+  if (stoppage(s)) return;
+  Object.assign(s.ball, { x: -M, y: H / 2, z: 0, vx: 0, vy: 0, vz: 0 });
+  s.ownerTeam = s.ownerIdx = -1;
+  noSubs(s);
+};
+
+/** A match in open play, and team 0's changes asked for there (each [slot, bench place]). */
+function askedInPlay(seed: number, ...asks: [number, number][]) {
+  const s = newMatch(seed, setup({ minutes: 5 }));
+  while (stoppage(s)) noSubs(s);
+  const pairs = asks.map(([slot, i]) => [slot, s.bench[0][i]]);
+  for (const [slot, n] of pairs) step(s, [cmd(CMD_PAUSE), 0]), step(s, [cmd(CMD_SUB, slot, n), 0]), step(s, [cmd(CMD_PAUSE), 0]);
+  return { s, pairs };
+}
+
+test('a change asked for in open play waits for the next stoppage; the waiting ones share a window', () => {
+  const { s, pairs } = askedInPlay(7, [3, 0], [4, 1]);
+  assert.ok(!stoppage(s));
+  assert.deepEqual([s.pending![0], s.subsLeft[0]], [pairs, 5]);
+  toStoppage(s);
+  noSubs(s);
+  assert.deepEqual([s.teams[0][3].n, s.teams[0][4].n], [pairs[0][1], pairs[1][1]]);
+  assert.deepEqual([s.pending, s.subsLeft[0], s.subWindows[0], s.event], [undefined, 3, 2, 'sub']);
+});
+
+test('the same choice again takes a waiting change back', () => {
+  const { s } = askedInPlay(7, [3, 0], [3, 0]);
+  assert.deepEqual(s.pending![0], []);
+  toStoppage(s);
+  noSubs(s);
+  assert.equal(s.subsLeft[0], 5);
+});
+
+test('a waiting change is dropped when the man is sent off meanwhile', () => {
+  const { s, pairs: [[slot, n]] } = askedInPlay(7, [3, 0]);
+  s.teams[0][slot].off = 1;
+  toStoppage(s);
+  noSubs(s);
+  assert.deepEqual([s.pending, s.subsLeft[0], s.subWindows[0]], [undefined, 5, 3]);
+  assert.ok(s.bench[0].includes(n));
+});
+
+test('waiting changes stay bounded under a flood of commands', () => {
+  const { s } = askedInPlay(7);
+  step(s, [cmd(CMD_PAUSE), 0]);
+  for (let slot = 0; slot < 11; slot++) for (const n of s.bench[0]) step(s, [cmd(CMD_SUB, slot, n), 0]);
+  const list = s.pending![0];
+  assert.ok(list.length > 0 && list.length <= s.subsLeft[0], `${list.length}`);
+  for (const k of [0, 1]) assert.equal(new Set(list.map((x) => x[k])).size, list.length);
+});
+
+test('no changes for the shoot-out, nor in the pause before it: waiting ones are dropped', () => {
+  for (const [period, phase] of [[3, 'half'], [4, 'play']] as const) {
+    const { s } = askedInPlay(7, [3, 0]);
+    Object.assign(s, { period, phase });
+    step(s, [cmd(CMD_SUB, 4, s.bench[0][1]), 0]);
+    assert.deepEqual([s.pending, s.subsLeft[0]], [undefined, 5], `period ${period}`);
+  }
+});
+
+test('a change still waiting at half-time is made then and takes no window', () => {
+  const { s } = askedInPlay(7, [3, 0]);
+  Object.assign(s, { phase: 'half', timer: 180 });
+  noSubs(s);
+  assert.deepEqual([s.subsLeft[0], s.subWindows[0]], [4, 3]);
+});
+
+test('the computer makes changes: at least one, at most 5 in 3 stoppages, never the keeper', () => {
+  for (let seed = 1; seed <= 6; seed++) {
+    const s = play(seed, { minutes: 5 });
+    for (const t of [0, 1]) {
+      assert.ok(s.subsLeft[t] >= 1 && s.subsLeft[t] < 5, `seed ${seed}: ${s.subsLeft}`);
+      assert.ok(s.subWindows[t] >= 0);
+      assert.ok(!s.teams[t][0].subbed);
+    }
+  }
+});
+
+test('the computer makes no changes for a team the user manages', async () => {
+  globalThis.addEventListener ??= () => {}; // audio.ts listens for the first touch as soon as it is imported
+  const { MatchRun } = await import('../src/match.ts');
+  const info = { names: ['A', 'B'], shorts: ['A', 'B'], players: [[], []] } as unknown as MatchRun['info'];
+  const run = new MatchRun({ setup: setup({ minutes: 5 }), info, seed: 1, humans: [0, 0], manage: [0], autoReplay: false }, {} as never);
+  while (run.s.phase !== 'end') run.update(250);
+  assert.equal(run.s.subsLeft[0], 5);
+  assert.ok(run.s.subsLeft[1] < 5);
 });
 
 test('a slide that takes the player instead of the ball in the box gives a penalty', () => {

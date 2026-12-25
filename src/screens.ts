@@ -1,5 +1,5 @@
 // Menu screens. Each function renders one screen into the #ui overlay.
-import { FORMATIONS, PITCHES, CMD_SUB, CMD_TACTIC, cmd, lineOf, minute, subAllowed, tooFew, type State } from './sim.ts';
+import { FORMATIONS, PITCHES, CMD_SUB, CMD_TACTIC, cmd, lineOf, minute, subAllowed, stoppage, noMoreSubs, tooFew, type State } from './sim.ts';
 import { TEAMS, POS, LEAGUE_COUNTRIES, leagueLabel, type TeamDef, team, rating, pickLineup, onlineMatch } from './data.ts';
 import { type MatchRun, type Side, makeSpec, choosePitch } from './match.ts';
 import { type Options, options, saveOptions, minuteOptions, MATCH_MINUTES, highlights, deleteHighlight, addHighlights, playable, download, upload, customTeams, customTactics, type Highlight } from './store.ts';
@@ -142,18 +142,25 @@ function liveSquad(app: App, run: MatchRun, t: number) {
   const names = run.info.players[t];
   const draw = () => {
     const shape = s.tactics[t][s.tactic[t]];
-    const rows = s.teams[t].map((p, i) => [tr(POS[lineOf(shape[i], i)]), names[p.n] + (p.off ? ` (${tr('cz. k.')})` : p.yel ? ' 🟨' : ''), p.pos === 0 ? p.gk : rating(p)]);
-    const bench = s.bench[t].map((n) => [tr('ław'), names[n], s.squads[t][n].pos === 0 ? s.squads[t][n].gk : rating(s.squads[t][n])]);
+    const pend = s.pending?.[t] ?? [], mark = (waits: boolean) => (waits ? ' ⇄' : '');
+    const rows = s.teams[t].map((p, i) => [tr(POS[lineOf(shape[i], i)]), names[p.n] + (p.off ? ` (${tr('cz. k.')})` : p.yel ? ' 🟨' : '') + mark(pend.some(([a]) => a === i)), p.pos === 0 ? p.gk : rating(p)]);
+    const bench = s.bench[t].map((n) => [tr('ław'), names[n] + mark(pend.some(([, b]) => b === n)), s.squads[t][n].pos === 0 ? s.squads[t][n].gk : rating(s.squads[t][n])]);
     show(
-      title(tr('Zmiany i taktyka'), tr('Zmiany: {0} z 5, przerwy na zmiany: {1} z 3 — dotknij zawodnika na boisku, potem rezerwowego', s.subsLeft[t], s.subWindows[t])),
+      // Waiting changes count as made, in one stoppage.
+      title(tr('Zmiany i taktyka'), tr('Zmiany: {0} z 5, przerwy na zmiany: {1} z 3 — dotknij zawodnika na boisku, potem rezerwowego', s.subsLeft[t] - pend.length, Math.max(0, s.subWindows[t] - (pend.length ? 1 : 0)))),
       h('p', { className: 'sub' }, tr('Przepisy: do 5 zmian w najwyżej 3 przerwach w grze; zmiany w przerwie meczu się nie liczą, dogrywka daje jedną zmianę i jedną przerwę więcej. Zmieniony zawodnik nie wraca na boisko.')),
       select(tr('Taktyka'), s.tactic[t], tacticNames().slice(0, s.tactics[t].length).map((n, i): [number, string] => [i, n]), (v) => { run.command(t, cmd(CMD_TACTIC, v)); setTimeout(draw, 50); }),
       table(['', tr('Zawodnik'), tr('Oc')], [...rows, ...bench], (i) => {
         if (i < 11) { picked = i; return draw(); }
         if (picked < 0) return toast(tr('Najpierw wybierz zawodnika na boisku'));
-        if (!s.subsLeft[t]) return toast(tr('Wykorzystano wszystkie zmiany'));
-        if (!subAllowed(s, t)) return toast(tr('Wykorzystano wszystkie przerwy na zmiany'));
-        run.command(t, cmd(CMD_SUB, picked, s.bench[t][i - 11]));
+        if (noMoreSubs(s)) return toast(tr('Przed rzutami karnymi i w ich trakcie nie ma zmian'));
+        const n = s.bench[t][i - 11], takeBack = pend.some(([a, b]) => a === picked && b === n);
+        if (!takeBack) {
+          if (s.subsLeft[t] <= pend.filter(([a, b]) => a !== picked && b !== n).length) return toast(tr('Wykorzystano wszystkie zmiany'));
+          if (!subAllowed(s, t)) return toast(tr('Wykorzystano wszystkie przerwy na zmiany'));
+          if (!stoppage(s) && !s.teams[t][picked].off) toast(tr('Zmiana przy najbliższej przerwie w grze'));
+        }
+        run.command(t, cmd(CMD_SUB, picked, n));
         picked = -1;
         setTimeout(draw, 50);
       }, (i) => i === picked),

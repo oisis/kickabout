@@ -1,7 +1,7 @@
 // Computer opponent: produces the same input word a human would (controls plus
 // commands), so a remote player can replace it without touching the simulation.
 // Pure: reads state only; randomness comes from a hash of the frame number.
-import { type State, type Player, W, H, M, KICK, GOAL_HALF, BOX_DEPTH, BOX_HALF, CMD_SUB, atk, ownGoalY, isqrt, vecBits, minute, cmd, lineOf, restartWaits, restartAim, offsideMen } from './sim.ts';
+import { type State, type Player, type Skills, W, H, M, KICK, GOAL_HALF, BOX_DEPTH, BOX_HALF, CMD_SUB, atk, ownGoalY, isqrt, vecBits, minute, cmd, lineOf, restartWaits, restartAim, offsideMen, stoppage, noMoreSubs, subAllowed } from './sim.ts';
 
 function hash(n: number): number {
   n = Math.imul(n ^ (n >>> 16), 0x45d9f3b);
@@ -24,18 +24,26 @@ function freeMateAhead(s: State, t: number, me: Player): Player | null {
   return best;
 }
 
-/** Substitutions around the hour mark, like-for-like by line when possible. */
+const ability = (p: Skills) => p.pa + p.sh + p.he + p.ta + p.co + p.sp;
+
+/**
+ * Two changes from minute 60, two more from 75, one kept back: like for like by line, the one that gains
+ * most (or loses least), never taking off a substitute. One a frame, so a stoppage's changes share a window.
+ */
 function substitution(s: State, t: number): number {
-  const m = minute(s), left = s.subsLeft[t];
-  if (s.phase === 'play' || !s.bench[t].length || !((left === 3 && m >= 60) || (left === 2 && m >= 75))) return 0;
+  const m = minute(s);
+  if (m < 60 || s.subsLeft[t] <= (m < 75 ? 3 : 1) || !stoppage(s) || noMoreSubs(s) || !subAllowed(s, t)) return 0;
+  if (s.phase === 'goal') return 0; // at the kick-off: the 'sub' label would cover 'GOL!'
   const shape = s.tactics[t][s.tactic[t]];
-  const slot = 1 + (hash(s.frame + t * 7919) % 10);
-  if (s.teams[t][slot].off) return 0;
-  const line = lineOf(shape[slot], slot);
-  const bench = s.bench[t].filter((n) => s.squads[t][n].pos !== 0);
-  if (!bench.length) return 0;
-  const same = bench.find((n) => s.squads[t][n].pos === line) ?? bench[0];
-  return cmd(CMD_SUB, slot, same);
+  let best = 0, gain = -Infinity;
+  s.teams[t].forEach((p, i) => {
+    if (!i || p.off || p.subbed) return;
+    for (const n of s.bench[t]) {
+      const q = s.squads[t][n], g = ability(q) - ability(p);
+      if (q.pos === lineOf(shape[i], i) && g > gain) { gain = g; best = cmd(CMD_SUB, i, n); }
+    }
+  });
+  return best;
 }
 
 /** Aftertouch on our own shot: bend a ball heading wide of the posts back towards goal. */
@@ -63,8 +71,9 @@ function takeRestart(s: State, t: number): number {
   return s.hold[t] < hold ? dir | KICK : 0; // releasing with no direction keeps the facing
 }
 
-export function cpuInput(s: State, t: number): number {
-  const sub = substitution(s, t);
+/** `subs: false` when someone else makes the team's changes (career coach). */
+export function cpuInput(s: State, t: number, subs = true): number {
+  const sub = subs ? substitution(s, t) : 0;
   if (sub || s.phase !== 'play') return sub;
   if (restartWaits(s) && s.set!.type !== 'penalty') return takeRestart(s, t);
   if (s.after && s.after.team === t && s.after.ticks > 0 && s.ownerTeam < 0) {

@@ -78,6 +78,7 @@ export interface Player extends Skills {
   played?: boolean; // this slide has played the ball: running on into a man is no foul
   fell: number; // 1 = knocked over (lies head first), 0 = getting up after own slide (feet first)
   yel: number; off: number; // yellow cards, sent off
+  subbed?: boolean; // came on as a substitute
 }
 export interface Ball { x: number; y: number; z: number; vx: number; vy: number; vz: number }
 export interface Goal { t: number; n: number; min: number; og: number; pen: number }
@@ -125,6 +126,8 @@ export interface State {
   subWindows: number[];
   /** Match clock of each team's last substitution stoppage: more subs in the same stoppage share it. */
   subTick: number[];
+  /** Changes asked for in open play, per team [slot, squad index]: made at the next stoppage. */
+  pending?: [number, number][][];
   tactics: number[][][][];
   tactic: number[];
   stats: { shots: number[]; onTarget: number[]; corners: number[]; fouls: number[]; yellow: number[]; red: number[]; poss: number[]; goals: Goal[]; cards: Card[]; offsides?: number[] };
@@ -237,12 +240,18 @@ export function minute(s: State): number {
 export function step(s: State, inputs: readonly number[]): void {
   s.frame++;
   commands(s, inputs);
+  makeSubs(s);
   if (!s.paused && s.phase !== 'end') {
     if (s.phase === 'play') live(s, inputs);
     else deadBall(s);
   }
   s.prevInput = [inputs[0] & 31, inputs[1] & 31];
 }
+
+/** The ball is out of play or waits for its kick. */
+export const stoppage = (s: State) => s.phase !== 'play' || restartWaits(s);
+/** No changes for the shoot-out, nor in the pause before it, nor after the match. */
+export const noMoreSubs = (s: State) => s.period === 4 || (s.period === 3 && s.phase === 'half') || s.phase === 'end';
 
 /** A substitution now opens a new stoppage (half-time and the start of a half are free; more subs in one stoppage share it). */
 function subUsesWindow(s: State, t: number): boolean {
@@ -261,15 +270,32 @@ function commands(s: State, inputs: readonly number[]) {
     if (c === CMD_PAUSE) { s.paused = !s.paused; continue; }
     if (s.phase === 'end') continue;
     if (c === CMD_TACTIC && a < s.tactics[t].length) s.tactic[t] = a;
-    if (c === CMD_SUB && a < 11 && s.bench[t].includes(b) && !s.teams[t][a].off && subAllowed(s, t)) {
-      if (subUsesWindow(s, t)) { s.subWindows[t]--; s.subTick[t] = s.tick; }
-      const p = s.teams[t][a];
-      Object.assign(p, s.squads[t][b], { n: b, yel: 0, down: 0, slide: 0 });
-      s.bench[t] = s.bench[t].filter((x) => x !== b);
-      s.subsLeft[t]--;
-      say(s, 'sub');
-    }
+    if (c === CMD_SUB && a < 11 && s.bench[t].includes(b) && !s.teams[t][a].off && !noMoreSubs(s)) askSub(s, t, a, b);
   }
+}
+
+/** The same pair again takes it back; a new choice for the same slot or bench man replaces the old one. */
+function askSub(s: State, t: number, a: number, b: number) {
+  const all = (s.pending ??= [[], []]), rest = all[t].filter(([x, y]) => x !== a && y !== b);
+  if (!all[t].some(([x, y]) => x === a && y === b) && rest.length < s.subsLeft[t]) rest.push([a, b]);
+  all[t] = rest;
+}
+
+/** IFAB Law 3: the changes asked for are made at a stoppage, what is no longer possible is dropped. */
+function makeSubs(s: State) {
+  if (!s.pending || (!stoppage(s) && !noMoreSubs(s))) return;
+  if (!noMoreSubs(s)) s.pending.forEach((list, t) => list.forEach(([a, b]) => substitute(s, t, a, b)));
+  s.pending = undefined;
+}
+
+function substitute(s: State, t: number, a: number, b: number) {
+  const p = s.teams[t][a];
+  if (p.off || !s.bench[t].includes(b) || !subAllowed(s, t)) return;
+  if (subUsesWindow(s, t)) { s.subWindows[t]--; s.subTick[t] = s.tick; }
+  Object.assign(p, s.squads[t][b], { n: b, yel: 0, down: 0, slide: 0, subbed: true });
+  s.bench[t] = s.bench[t].filter((x) => x !== b);
+  s.subsLeft[t]--;
+  say(s, 'sub');
 }
 
 function say(s: State, text: EventCode) {
@@ -832,7 +858,7 @@ function control(s: State, t: number, p: Player, inp: number) {
   }
 }
 
-function passTarget(s: State, t: number, p: Player): Player | null {
+export function passTarget(s: State, t: number, p: Player): Player | null {
   let best: Player | null = null, bestCos = 820, onside = false; // within ~35° of facing
   const off = offsideMen(s, t);
   for (const [i, q] of s.teams[t].entries()) {

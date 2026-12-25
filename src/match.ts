@@ -2,7 +2,7 @@
 // server), records inputs for replays and highlights, and derives sounds from
 // state changes so the simulation itself stays pure.
 import { newMatch, step, minute, TICK_HZ, CMD_PAUSE, HASH_EVERY, SIM_VERSION, cmd, isqrt, H, type State, type MatchSetup } from './sim.ts';
-import { type TeamDef, kitsFor, teamSetup } from './data.ts';
+import { type TeamDef, kitsFor, keepersFor, teamSetup } from './data.ts';
 import { type Options, customTactics } from './store.ts';
 import { cpuInput } from './ai.ts';
 import type { Controls } from './input.ts';
@@ -74,7 +74,7 @@ export class MatchRun {
       const inputs = [0, 1].map((t) => {
         const h = this.spec.humans[t];
         // A paused game still needs the unpause command from the CPU side's queue.
-        return (h ? this.controls.bits(h - 1) : this.s.paused ? 0 : cpuInput(this.s, t)) | this.take(t);
+        return (h ? this.controls.bits(h - 1) : this.s.paused ? 0 : cpuInput(this.s, t, !this.spec.manage?.includes(t))) | this.take(t);
       });
       this.advance(inputs);
       if (this.replay) break;
@@ -190,7 +190,7 @@ export function makeSpec(home: Side, away: Side, o: Options, rules: Rules = {}, 
       names: sides.map((x) => x.team.name),
       shorts: sides.map((x) => x.team.short),
       kits,
-      keepers: sides.map((x) => x.team.keeper),
+      keepers: keepersFor(home.team, away.team, kits),
       players: sides.map((x) => x.team.players.map((p) => p.name)),
       sponsors: sides.map((x) => x.team.sponsors ?? []),
     },

@@ -55,8 +55,8 @@ Status: approved 2026-12-25.
 
 ## Group 4: Substitutions, shoot-out, competitions (branch: feature/match-engine-3, base: ed2c50a)
 
-- [ ] T4.1: The CPU makes substitutions. Files: `src/ai.ts`, tests. Done when: CPU teams make at least one change in a normal match.
-- [ ] T4.2: Substitutions only at a stoppage (Law 3) and none for the shoot-out. One made during play waits for the next stoppage, and the menu says so. Files: `src/sim.ts`, `src/screens.ts`, `src/lang.ts`, tests. Done when: both cases are tested.
+- [x] T4.1: The CPU makes substitutions. Files: `src/ai.ts`, tests. Done when: CPU teams make at least one change in a normal match.
+- [x] T4.2: Substitutions only at a stoppage (Law 3) and none for the shoot-out. One made during play waits for the next stoppage, and the menu says so. Files: `src/sim.ts`, `src/screens.ts`, `src/lang.ts`, tests. Done when: both cases are tested.
 - [ ] T4.3: Shoot-out order (Law 10): equal numbers, and everyone including the keeper kicks before anyone kicks twice. Files: `src/sim.ts`, tests. Done when: 11 v 10 gives ten different takers per side.
 - [x] T4.4: Cup ties are never decided by home advantage: still level after extra time means penalties. Files: `src/compScreens.ts`, `src/competition.ts`, tests. Done when: extra time on with penalties off ends in a shoot-out.
 - [x] T4.5: Away goals off by default (the option stays); continental finals are one match. Files: `src/competition.ts`, `src/compScreens.ts`, tests. Done when: preset tests pass with a one-leg final.
@@ -85,7 +85,7 @@ Follows the approved mock-ups. Works from 360 x 640, in portrait and landscape, 
 
 - [ ] T7.1: Players and ball: heads show hair and skin only, no eyes or other facial features (the current faces are removed); bigger heads and bodies, dark outline, shorts and socks in kit colours, ring under the controlled player, ring under the pass target, larger ball. Drawing only, sizes in the simulation stay. Files: `src/render.ts`. Done when: screenshots at 360 px and 412 px match the mock-up, and drawing holds 60 fps on the emulator.
 - [ ] T7.2: Pitch surroundings: crowd, boards and goal net as in the mock-up, on all seven surfaces. Files: `src/render.ts`. Done when: there are screenshots of every surface.
-- [ ] T7.3: Kits that never look alike. Compare colours by difference, not by exact value (today `#dc2626` against `#b91c1c` counts as different). Files: `src/data.ts`, tests. Done when: no pairing of built-in teams falls below the threshold.
+- [x] T7.3: Kits that never look alike. Compare colours by difference, not by exact value (today `#dc2626` against `#b91c1c` counts as different). Files: `src/data.ts`, tests. Done when: no pairing of built-in teams falls below the threshold.
 - [ ] T7.4: Less on the pitch. During play the screen shows only the score with the time, pause, stick and two buttons. Buttons are slightly see-through and carry icons instead of words, with names kept for screen readers. The ball holder's name line and the control hints leave the pitch; the ring and the shirt number show who has the ball. Files: `src/render.ts`, `src/input.ts`. Done when: a screenshot of open play has no text except the scoreboard, and touch areas are at least 48 px.
 - [ ] T7.5: Rules shown by drawing, not by text. A restart shows an aiming arrow; offside shows a line on the pitch. The only text is one word under the scoreboard (for example "Spalony") for about 1.5 s; no banners or cards over the pitch except a goal. Files: `src/render.ts`, `src/lang.ts`. Done when: no message covers the middle of the pitch, the ball or the buttons.
 - [ ] T7.6: Main menu from the mock-up, and one shared style for all other screens. Font: Saira (OFL), bundled as local files so the app works offline; no npm dependency. Files: `index.html`, `src/screens.ts`, `src/ui.ts`, `public/fonts/`, `src/lang.ts`. Done when: the main menu fits 360 x 640 without scrolling, and text contrast is at least 4.5:1.
