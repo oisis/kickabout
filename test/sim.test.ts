@@ -178,9 +178,9 @@ test('after a goal the ball stays inside the net', () => {
     s.phase = 'play';
     s.teams[1][0].x = 0; s.teams[0][0].x = 0; // keepers out of the way
     Object.assign(s.ball, { x: W / 2, y: M, z: 0, vx, vy: -260, vz });
-    for (let i = 0; i < 160 && s.phase !== 'kickoff'; i++) {
+    for (let i = 0; i < 160 && (s.phase as State['phase']) !== 'kickoff'; i++) { // step() moves on
       step(s, [0, 0]);
-      if (s.phase !== 'goal') continue;
+      if ((s.phase as State['phase']) !== 'goal') continue;
       const b = s.ball;
       assert.ok(Math.abs(b.x - W / 2) <= 3748 && b.y >= -2 * M && b.z <= 2499, `vx ${vx}: ball at ${b.x - W / 2}, ${b.y}, ${b.z}`);
     }
@@ -210,7 +210,7 @@ test('a shootout ends even if nobody presses anything (a penalty taker shoots by
     while (s.phase !== 'end' && s.period !== 4) step(s, [cpuInput(s, 0), cpuInput(s, 1)]);
     if (s.phase === 'end') continue; // decided in normal time
     let f = 0;
-    while (s.phase !== 'end' && f++ < 60_000) step(s, [0, 0]);
+    while ((s.phase as State['phase']) !== 'end' && f++ < 60_000) step(s, [0, 0]);
     assert.equal(s.phase, 'end', `seed ${seed}: shootout never finished`);
     assert.notEqual(s.so!.goals[0], s.so!.goals[1]);
     return;

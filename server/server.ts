@@ -152,7 +152,7 @@ export function startServer(port: number, opts: AccountOptions & { voice?: Voice
         if (m.sim.phase !== 'end') {
           step(m.sim, b as number[]);
           fans.frame(m.live, m.next, b as number[]);
-          if (m.sim.phase === 'end' && m.rewarded) payOut(m);
+          if ((m.sim.phase as State['phase']) === 'end' && m.rewarded) payOut(m); // step() may just have ended it
         }
         m.next++;
       }

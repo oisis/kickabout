@@ -26,9 +26,9 @@ function worker(network: (url: string) => Response, dir = '/play/') {
   });
   /** The worker's answer, or null when it leaves the request to the browser. */
   const get = async (path: string) => {
-    let answer: Promise<Response> | null = null;
-    listeners.fetch({ request: { method: 'GET', url: `https://kickabout.test${path}` }, respondWith: (p: Promise<Response>) => { answer = p; } });
-    return answer && (await answer as Response);
+    const answers: Promise<Response>[] = [];
+    listeners.fetch({ request: { method: 'GET', url: `https://kickabout.test${path}` }, respondWith: (p: Promise<Response>) => { answers.push(p); } });
+    return answers.length ? await answers[0] : null;
   };
   const activate = async () => { let done: unknown; listeners.activate({ waitUntil: (p: unknown) => { done = p; } }); await done; };
   const cached = () => [...stores].flatMap(([, s]) => [...s.keys()].map((u) => u.replace('https://kickabout.test', '')));

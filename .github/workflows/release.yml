@@ -42,7 +42,7 @@ jobs:
           grep -qx "appVersion: $v" deploy/helm/kickabout/Chart.yaml || { echo "::error::Chart.yaml appVersion differs from package.json ($v)"; exit 1; }
           if [ "${GITHUB_REF_TYPE}" = tag ]; then test "v$v" = "$GITHUB_REF_NAME" || { echo "::error::tag $GITHUB_REF_NAME does not match package.json $v"; exit 1; }; fi
       - run: npm ci
-      - run: npx tsc
+      - run: npm run typecheck
       - run: npm test
 
   # The API image must start and answer: catches files missing from the image.

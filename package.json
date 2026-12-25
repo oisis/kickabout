@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite --host",
     "build": "tsc && vite build --base ./",
+    "typecheck": "tsc && tsc -p tsconfig.server.json",
     "preview": "vite preview --host --base ./",
     "test": "node --test test/",
     "version": "sed -i -E \"s/^(version|appVersion): .*/\\1: $npm_package_version/\" deploy/helm/kickabout/Chart.yaml && git add deploy/helm/kickabout/Chart.yaml",
@@ -14,6 +15,8 @@
   },
   "devDependencies": {
     "@capacitor/cli": "^8.7.2",
+    "@types/node": "^26.6.6",
+    "@types/ws": "^8.18.2",
     "typescript": "^7.0.2",
     "vite": "^8.4.6"
   },
