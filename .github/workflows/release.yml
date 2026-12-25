@@ -75,7 +75,11 @@ jobs:
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [ -z "$KEYSTORE" ]; then echo "::warning::No ANDROID_KEYSTORE_BASE64 secret: the APK will be debug-signed"; exit 0; fi
+          if [ -z "$KEYSTORE" ]; then
+            # Forks' pull requests get no secrets. A published APK needs the key: Android refuses an update signed with another one.
+            if [ "$GITHUB_EVENT_NAME" = pull_request ]; then echo "::warning::No signing key: debug APK"; exit 0; fi
+            echo "::error::No ANDROID_KEYSTORE_BASE64 secret: the APK cannot be signed"; exit 1
+          fi
           echo "$KEYSTORE" | base64 -d > android/release.jks
           printf 'storeFile=release.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' "$STORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > android/keystore.properties
       - name: Build APK
