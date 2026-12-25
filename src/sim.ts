@@ -458,6 +458,9 @@ function kickoff(s: State, team: number) {
   }
   const f = s.teams[team][STRIKER].off ? s.teams[team].find((p, i) => i > 0 && !p.off)! : s.teams[team][STRIKER];
   f.x = W / 2 - 300; f.y = H / 2 - atk(s, team) * 600;
+  // He faces a team-mate, so PASS without the stick does not give the ball to the opponents.
+  const [dx, dy] = restartAim(s, team, f, f.x, f.y), d = isqrt(dx * dx + dy * dy) || 1;
+  f.fx = div(dx * 1000, d); f.fy = div(dy * 1000, d);
   s.controlled = [STRIKER, STRIKER].map((c, t) => (s.teams[t][c].off ? s.teams[t].findIndex((p, i) => i > 0 && !p.off) : c));
 }
 

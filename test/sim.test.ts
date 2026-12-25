@@ -744,6 +744,19 @@ test('the automatic pass waits for a kick being charged, but not for ever', () =
   assert.ok(h.set === null || h.set!.taken, 'a button held for ever does not stop the match');
 });
 
+test('PASS tapped at the kick-off without the stick goes to a team-mate, not to the opponents', () => {
+  let mates = 0;
+  for (let seed = 1; seed <= 50; seed++) {
+    const s = whistled(seed), t = s.kickoffTeam;
+    run(s, t, KICK, 3);
+    run(s, t, 0, 1);
+    assert.equal(s.ownerTeam, -1, `seed ${seed}: kicked`);
+    for (let f = 0; f < 300 && s.ownerTeam < 0 && s.phase === 'play'; f++) step(s, [0, 0]);
+    if (s.ownerTeam === t) mates++;
+  }
+  assert.ok(mates >= 45, `${mates} of 50 to a team-mate`);
+});
+
 test('a free kick on the centre spot can be kicked without touching the stick', () => {
   const s = placed('free', W / 2, H / 2, () => [2 * M, H / 2]);
   while (s.phase !== 'play') step(s, [0, 0]);
