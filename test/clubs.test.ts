@@ -146,7 +146,11 @@ test('a match against the computer pays only after the server replays it', async
   const m2 = (await ala.call('/me/matches', { minutes: 5, sim: SIM_VERSION })).data;
   const s2 = newMatch(m2.seed, { ...setup, teams: [teamSetup(m2.home), teamSetup(m2.away)], pitch: m2.pitch }), w2: number[] = [];
   while (s2.phase !== 'end') { const w = cpuInput(s2, 0); w2.push(w); step(s2, [w, s2.paused ? 0 : cpuInput(s2, 1)]); }
+  let turns = 0;
+  const other = setInterval(() => turns++, 1);
   const done = await ala.call(`/me/matches/${m2.id}`, { inputs: rle(w2), sim: SIM_VERSION });
+  clearInterval(other);
+  assert.ok(turns > 20, `online matches go on while the server replays one: ${turns}`);
   assert.equal(done.status, 200, JSON.stringify(done.data));
   assert.deepEqual(done.data.score, s2.score, 'the server got the same result');
   assert.ok(done.data.reward >= 10);

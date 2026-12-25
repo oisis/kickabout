@@ -8,6 +8,7 @@
 // the computer's AI to get the score it pays for.
 import type { DatabaseSync } from 'node:sqlite';
 import { randomBytes, randomInt } from 'node:crypto';
+import { setImmediate } from 'node:timers/promises';
 import { TEAMS, type TeamDef, type PlayerDef, teamSetup, makePlayers } from '../src/data.ts';
 import { newMatch, step, SIM_VERSION, type MatchSetup } from '../src/sim.ts';
 import { cpuInput } from '../src/ai.ts';
@@ -326,11 +327,14 @@ export function clubs(db: DatabaseSync, now = () => Date.now()) {
         // inputs: run-length pairs [word, frames] of the player's (home) input words.
         const runs = Array.isArray(b.inputs) ? b.inputs : [];
         const limit = setup.minutes * 60 * 60 * 3; // generous: pauses and stoppage
-        let frames = 0;
+        let frames = 0, steps = 0;
         for (const run of runs) {
           const [w, n] = Array.isArray(run) ? run : [0, 0];
           if (!Number.isInteger(w) || !Number.isInteger(n) || n < 1 || (frames += n) > limit) fail('inputs');
-          for (let i = 0; i < n && s.phase !== 'end'; i++) step(s, [w & 0xffffff, s.paused ? 0 : cpuInput(s, 1)]);
+          for (let i = 0; i < n && s.phase !== 'end'; i++) {
+            step(s, [w & 0xffffff, s.paused ? 0 : cpuInput(s, 1)]);
+            if (++steps % 250 === 0) await setImmediate(); // online matches run in this process too: a replay must not hold them up
+          }
           if (s.phase === 'end') break;
         }
         if (s.phase !== 'end') fail('incomplete');
