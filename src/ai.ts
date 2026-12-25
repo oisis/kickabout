@@ -104,6 +104,6 @@ export function cpuInput(s: State, t: number): number {
   let bits = vecBits(b.x + b.vx * 6 - me.x, b.y + b.vy * 6 - me.y, 200);
   const og = ownGoalY(s, t);
   const inOwnBox = Math.abs(b.y - og) < BOX_DEPTH && Math.abs(b.x - W / 2) < BOX_HALF;
-  if (s.ownerTeam === 1 - t && s.ownerIdx > 0 && near(me, b.x, b.y, 2250) && r < (inOwnBox ? 15 : 60)) bits |= KICK;
+  if (s.ownerTeam === 1 - t && (s.ownerIdx > 0 || s.noHands) && near(me, b.x, b.y, 2250) && r < (inOwnBox ? 15 : 60)) bits |= KICK;
   return bits;
 }

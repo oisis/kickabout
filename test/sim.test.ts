@@ -765,7 +765,7 @@ test('PASS tapped at the kick-off without the stick goes to a team-mate, not to 
     const s = whistled(seed), t = s.kickoffTeam;
     run(s, t, KICK, 3);
     run(s, t, 0, 1);
-    assert.equal(s.ownerTeam, -1, `seed ${seed}: kicked`);
+    assert.ok(s.ownerTeam < 0, `seed ${seed}: kicked`);
     for (let f = 0; f < 300 && s.ownerTeam < 0 && s.phase === 'play'; f++) step(s, [0, 0]);
     if (s.ownerTeam === t) mates++;
   }
@@ -826,4 +826,121 @@ test('the fifth red card ends the match 0:3; four do not, and a worse score stan
   }
   for (const s of fourth) assert.deepEqual([s.phase, s.score], ['out', [2, 1]]);
   for (const s of worse) assert.deepEqual([s.phase, s.score], ['end', [0, 5]]);
+});
+
+/** Team 0 defends y = H: its keeper 4 m out, mate 3 at (x, y) facing (fx, fy), everybody else far away. */
+function keeperScene(seed: number, x: number, y: number, fx: number, fy: number) {
+  const s = newMatch(seed, setup()), k = s.teams[0][0], mate = s.teams[0][3];
+  s.phase = 'play'; s.teams.flat().forEach((p) => Object.assign(p, { x: M, y: 10 * M }));
+  Object.assign(k, { x: W / 2, y: H - 4 * M });
+  Object.assign(mate, { x, y, fx, fy });
+  s.controlled = [3, 10]; s.lastTouch = 0; s.lastIdx = 3;
+  return { s, k, mate, opp: s.teams[1][10] };
+}
+
+/** Mate 3 kicks it (or throws it in) and the ball travels until the keeper has it. */
+function toKeeper(seed: number, thrown = false, meddle?: (s: State) => void) {
+  const scene = thrown ? keeperScene(seed, 0, H - 2 * M, 1000, 0) : keeperScene(seed, W / 2, H - 16 * M, 0, 1000);
+  const { s, k, mate } = scene;
+  if (thrown) {
+    Object.assign(k, { x: 24 * M });
+    s.ownerTeam = 0; s.ownerIdx = 3; s.set = { type: 'throw', team: 0, idx: 3, x: 0, y: mate.y, wait: 0, taken: 0 };
+  } else {
+    s.ownerTeam = 0; s.ownerIdx = 3; Object.assign(s.ball, { x: mate.x, y: mate.y + 360 });
+  }
+  for (let f = 0; f < (thrown ? 40 : 10); f++) step(s, [KICK, 0]); // held: a long throw, a firm kick that hands would only parry
+  step(s, [0, 0]);
+  assert.ok(s.ownerTeam < 0, `seed ${seed}: kicked`);
+  meddle?.(s);
+  for (let f = 0; f < 150 && !(s.ownerTeam === 0 && s.ownerIdx === 0); f++) step(s, [0, 0]);
+  assert.deepEqual([s.ownerTeam, s.ownerIdx], [0, 0], `seed ${seed}: the keeper has it`);
+  return scene;
+}
+
+/** Opponent `p` slides at the keeper's ball from the pitch side; returns who owns it afterwards. */
+function slideAtKeeper(s: State, p: State['teams'][0][0]) {
+  Object.assign(p, { x: s.ball.x, y: s.ball.y - 400, fx: 0, fy: 1000, slide: 10, down: 0, cool: 0, ta: 10 });
+  step(s, [0, 0]);
+  return s.ownerTeam === 0 && s.ownerIdx === 0 ? 'keeper' : s.lastTouch === 1 ? 'opponent' : 'foul';
+}
+
+/** Ticks until the keeper lets go, an opponent `away` from him (not yet at the ball). */
+function ticksToRelease(s: State, opp: State['teams'][0][0], away: number) {
+  Object.assign(opp, { x: s.teams[0][0].x + away, y: s.teams[0][0].y });
+  let f = 0;
+  while (s.ownerIdx === 0 && f < 100) { step(s, [0, 0]); f++; }
+  return f;
+}
+
+test('Law 12: a kicked pass or a throw-in from a team-mate is played with the feet and can be won', () => {
+  for (const thrown of [false, true]) {
+    let won = 0;
+    for (let seed = 1; seed <= 20; seed++) {
+      const { s, opp } = toKeeper(seed, thrown);
+      assert.ok(s.noHands, `thrown ${thrown} seed ${seed}: in his hands`);
+      if (slideAtKeeper(s, opp) === 'opponent') won++;
+    }
+    assert.ok(won > 0, `thrown ${thrown}: never won`);
+    let challenged = 0; // on his feet, no slide
+    for (let seed = 1; seed <= 20; seed++) {
+      const { s, opp } = toKeeper(seed, thrown);
+      Object.assign(opp, { x: s.ball.x, y: s.ball.y - 300, down: 0, cool: 0 });
+      for (let f = 0; f < 8 && s.ownerTeam === 0; f++) step(s, [0, 0]);
+      if (s.ownerTeam === 1) challenged++;
+    }
+    assert.ok(challenged > 0, `thrown ${thrown}: no standing challenge`);
+    const pressed = toKeeper(1, thrown), alone = toKeeper(1, thrown);
+    assert.ok(ticksToRelease(pressed.s, pressed.opp, 4 * M) < 15);
+    const t = ticksToRelease(alone.s, alone.opp, 30 * M);
+    assert.ok(t > 15 && t < 55, `${t}`);
+    assert.ok(alone.s.ball.vy < 0, 'away from his goal');
+  }
+  // The computer's forward tackles him for it; in his hands it leaves him alone.
+  const { s, opp } = toKeeper(1);
+  s.controlled[1] = 10; Object.assign(opp, { x: s.ball.x, y: s.ball.y - M });
+  const tackles = () => [...Array(500).keys()].some((f) => cpuInput({ ...s, frame: f }, 1) & KICK);
+  assert.ok(tackles());
+  s.noHands = false;
+  assert.ok(!tackles());
+});
+
+test('Law 12: after a header, a tackle off a team-mate or an opponent\'s touch the keeper uses his hands', () => {
+  const header = keeperScene(1, W / 2, H - 12 * M, 0, 1000), tackle = keeperScene(2, W / 2, H - 10 * M, 0, 1000);
+  Object.assign(header.s.ball, { x: header.mate.x, y: header.mate.y, z: 1500 });
+  Object.assign(tackle.s.ball, { x: tackle.mate.x, y: tackle.mate.y + 300 });
+  tackle.mate.slide = 10;
+  for (const s of [header.s, tackle.s]) {
+    s.lastTouch = 1; s.lastIdx = 10; s.noHands = true; // an opponent's kick before the team-mate's touch
+    for (let f = 0; f < 150 && s.ownerIdx !== 0; f++) step(s, [0, 0]);
+  }
+  // An opponent touches the pass on its way: a toe to it, still going at the keeper.
+  const touched = toKeeper(3, false, (s) => Object.assign(s.teams[1][10], { x: s.ball.x, y: s.ball.y + 200, fx: 0, fy: 1000, slide: 3 }));
+  for (const { s, opp } of [header, tackle, touched]) {
+    assert.deepEqual([s.ownerTeam, s.ownerIdx, s.noHands], [0, 0, false]);
+    assert.equal(slideAtKeeper(s, opp), 'keeper', 'untouchable in his hands');
+  }
+});
+
+test('Law 12: after releasing it the keeper does not take it in his hands again before another touch', () => {
+  for (const feet of [false, true]) {
+    const { s, k } = feet ? toKeeper(1) : keeperScene(1, M, M, 0, 1000);
+    if (!feet) { s.ownerTeam = 0; s.ownerIdx = 0; s.lastIdx = 0; }
+    s.keeperHold = 55;
+    step(s, [0, 0]);
+    assert.equal(s.ownerTeam, -1, 'released');
+    Object.assign(s.ball, { x: k.x, y: k.y - 500, z: 0, vx: 0, vy: 0, vz: 0 });
+    k.cool = 0;
+    step(s, [0, 0]);
+    assert.deepEqual([s.ownerIdx, s.noHands], [0, true], `from his ${feet ? 'feet' : 'hands'}`);
+  }
+});
+
+test('Law 12: a keeper with the ball at his feet never plays it towards his own goal', () => {
+  for (let seed = 1; seed <= 100; seed++) {
+    const { s, k } = keeperScene(seed, W / 2 + ((seed % 21) - 10) * M, H - M, 0, 1000); // the only mate in range, behind him
+    Object.assign(k, { y: H - 12 * M });
+    s.ownerTeam = 0; s.ownerIdx = 0; s.lastIdx = 0; s.noHands = true;
+    for (let f = 0; f < 40 && s.ownerIdx === 0; f++) step(s, [0, 0]);
+    assert.ok(s.ownerTeam < 0 && s.ball.vy < 0, `seed ${seed}: not cleared away from his goal`);
+  }
 });

@@ -108,6 +108,8 @@ export interface State {
   ball: Ball;
   ownerTeam: number; ownerIdx: number; // -1 = loose ball
   lastTouch: number; lastIdx: number;
+  /** The last touch was a kick, a throw-in or the keeper's release, or he has it at his feet: `lastTouch`'s keeper may not handle it (Law 12). */
+  noHands?: boolean;
   controlled: number[];
   prevInput: number[];
   hold: number[];
@@ -471,6 +473,7 @@ function kickoff(s: State, team: number) {
 function give(s: State, t: number, i: number) {
   s.ownerTeam = t; s.ownerIdx = i; s.lastTouch = t; s.lastIdx = i;
   s.after = null;
+  s.noHands = false;
   if (i > 0) s.controlled[t] = i;
   else s.keeperHold = 0;
   dribble(s);
@@ -794,6 +797,7 @@ function kick(s: State, t: number, p: Player, hold: number) {
   const len = isqrt(dx * dx + dy * dy) || 1;
   b.vx = div(dx * speed, len); b.vy = div(dy * speed, len); b.vz = vz;
   s.ownerTeam = s.ownerIdx = -1; s.lastTouch = t; s.lastIdx = s.teams[t].indexOf(p); p.cool = 14;
+  s.noHands = true;
   s.after = thrown ? null : { team: t, ticks: AFTERTOUCH_TICKS };
   if (s.pk) { s.pk.kicked = 1; s.pk.dive = rnd(s, 3) - 1; s.penaltyKick = { team: t, idx: s.lastIdx }; }
 }
@@ -863,7 +867,9 @@ function keeper(s: State, t: number) {
   const k = s.teams[t][0], b = s.ball, gy = ownGoalY(s, t), a = atk(s, t);
   if (s.ownerTeam === t && s.ownerIdx === 0) {
     k.vx = k.vy = 0; k.fx = 0; k.fy = a * 1000;
-    if (++s.keeperHold > 55) {
+    // At his feet he can be tackled, so he does not wait: sooner still with an opponent within 6 m.
+    const wait = !s.noHands ? 55 : s.teams[1 - t].some((o) => !o.off && dist2(o, k.x, k.y) < 6 * M * 6 * M) ? 8 : 30;
+    if (++s.keeperHold > wait) {
       // Throw to the most forward team-mate nobody marks (no opponent within 7 m, at most 35 m away);
       // with nobody free, kick it long and high upfield. Never just drop it at the feet of a forward.
       const opp = s.teams[1 - t].filter((o) => !o.off);
@@ -879,6 +885,7 @@ function keeper(s: State, t: number) {
       b.x = k.x + div(dx * 600, d); b.y = clamp(k.y + div(dy * 600, d), KEEPER_LINE, H - KEEPER_LINE); // released in front of him, not at his feet
       b.vx = div(dx * speed, d); b.vy = div(dy * speed, d); b.vz = best ? 60 : 170;
       s.ownerTeam = s.ownerIdx = -1; s.lastTouch = t; s.lastIdx = 0; k.cool = 12; s.keeperHold = 0; // just long enough not to catch his own throw
+      s.noHands = true; // nor may he take it in his hands again before another player has touched it
       s.release = 24;
     }
     return;
@@ -921,6 +928,14 @@ function keeperSave(s: State, t: number) {
   const d2 = dist2(k, b.x, b.y);
   if (d2 > 1300 * 1300 || b.z > CROSSBAR + 200) return;
   if (s.ownerTeam >= 0 && d2 > 600 * 600) return; // only snatch from a dribbler up close
+  if (s.ownerTeam < 0 && s.lastTouch === t && s.noHands) { // Law 12: he takes it down with his feet, facing upfield
+    if (b.z > CHEST) return;
+    k.fx = 0; k.fy = atk(s, t) * 1000;
+    keeperTouch(s, t);
+    give(s, t, 0);
+    s.noHands = true;
+    return;
+  }
   const speed = isqrt(b.vx * b.vx + b.vy * b.vy);
   const towardGoal = (gy === 0 ? -b.vy : b.vy) > 150;
   // How far from the keeper the ball will fly past (its path, not where it is now): a shot at the
@@ -947,7 +962,8 @@ function keeperSave(s: State, t: number) {
 }
 
 function keeperTouch(s: State, t: number) {
-  if (s.lastTouch !== t) s.shot = { team: s.lastTouch, idx: s.lastIdx };
+  // Blocking his own side's kick does not free his hands.
+  if (s.lastTouch !== t) { s.shot = { team: s.lastTouch, idx: s.lastIdx }; s.noHands = false; }
   else if (s.lastIdx) s.shot = null;
   s.lastTouch = t; s.lastIdx = 0;
 }
@@ -1001,7 +1017,7 @@ function contest(s: State) {
   if (restartWaits(s)) return; // nobody tackles, wins or is fouled at a ball not yet kicked
   keeperSave(s, 0);
   keeperSave(s, 1);
-  const keeperHasBall = s.ownerIdx === 0;
+  const keeperHasBall = s.ownerIdx === 0 && !s.noHands; // in his hands
   for (let t = 0; t < 2 && s.phase === 'play'; t++) {
     for (let i = 1; i < 11; i++) {
       const p = s.teams[t][i];
@@ -1014,7 +1030,7 @@ function contest(s: State) {
       if (o) { o.down = 30; o.fell = 1; }
       s.ownerTeam = s.ownerIdx = -1;
       b.vx = div(p.fx * 260, 1000); b.vy = div(p.fy * 260, 1000); b.vz = 20;
-      s.lastTouch = t; s.lastIdx = i; p.cool = 10;
+      s.lastTouch = t; s.lastIdx = i; p.cool = 10; s.noHands = false;
     }
   }
   if (s.ownerTeam >= 0 && !keeperHasBall && !s.pk) {
@@ -1060,7 +1076,7 @@ function header(s: State) {
   if (aim) { dx = aim[0] - b.x; dy = aim[1] - b.y; s.stats.shots[bt]++; }
   const len = isqrt(dx * dx + dy * dy) || 1, speed = 180 + p.he * 20;
   b.vx = div(dx * speed, len); b.vy = div(dy * speed, len); b.vz = 25;
-  s.lastTouch = bt; s.lastIdx = bi; p.cool = 14;
+  s.lastTouch = bt; s.lastIdx = bi; p.cool = 14; s.noHands = false;
 }
 
 const OUT_ROLL = 30;
