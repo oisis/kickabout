@@ -48,10 +48,9 @@ export function render(ctx: CanvasRenderingContext2D, s: State, info: MatchInfo,
   offsideMark(ctx, s, sees, event);
   const aim = humanAim(s, view);
   for (const { team, from, to } of aim) targetMark(ctx, s, team, from, to);
-  const things: [number, () => void][] = [[b.y + (inHands(s) ? 1 : 0), () => ball(ctx, s)]]; // held: over the thrower
+  const things: [number, () => void][] = [[ballDepth(s), () => ball(ctx, s)]];
   s.teams.forEach((team, t) => team.forEach((p, i) => { if (!p.off) things.push([p.y, () => player(ctx, s, info, view, p, t, i)]); }));
   things.sort((a, z) => a[0] - z[0]).forEach(([, draw]) => draw());
-  ctx.globalAlpha = 0.65; ballBody(ctx, s); ctx.globalAlpha = 1; // shows through a player standing in front of it
   goalFrame(ctx, H); // near crossbar is drawn over players
   restartArrow(ctx, s, view);
 
@@ -428,15 +427,27 @@ function lying(ctx: CanvasRenderingContext2D, p: Player, k: Look, feetFirst: boo
   headAt(at(-23, 26 - Math.abs(dy) * 4), dx < 0 ? -1 : 1);
 }
 
+/** The man with the ball at his feet, or null. */
+const dribbler = (s: State) => (s.ownerTeam >= 0 && !inHands(s) ? s.teams[s.ownerTeam][s.ownerIdx] : null);
+
+/** A dribbled ball level with his feet or nearer the viewer is drawn over its owner, not under him. */
+function ballDepth(s: State) {
+  const p = dribbler(s);
+  if (inHands(s)) return s.ball.y + 1; // held: over the thrower
+  return p && s.ball.y > p.y - M / 8 ? Math.max(s.ball.y, p.y + 1) : s.ball.y;
+}
+
 /** Where the ball is drawn (its centre) and how big: the higher it flies, the bigger. */
 function ballAt(s: State): [number, number, number] {
   const b = s.ball, r = 0.39 * M * (1 + b.z / (8 * M));
-  return [b.x, b.y - b.z - 0.3 * M, r];
+  // Running up the screen his body would hide it: drawn a little out to the side it is on (straight ahead: by the right foot).
+  const p = dribbler(s), aside = p && p.fy < 0 ? (p.fx < 0 ? -0.7 : 0.7) * M : 0;
+  return [b.x + aside, b.y - b.z - 0.3 * M, r];
 }
 
 function ball(ctx: CanvasRenderingContext2D, s: State) {
   const b = s.ball;
-  if (!inHands(s)) ellipse(ctx, b.x + b.z * 0.3, b.y, 0.33 * M, 0.15 * M, 'rgba(4,20,13,0.45)'); // held: the thrower's shadow is enough
+  if (!inHands(s)) ellipse(ctx, ballAt(s)[0] + b.z * 0.3, b.y, 0.33 * M, 0.15 * M, 'rgba(4,20,13,0.45)'); // held: the thrower's shadow is enough
   ballBody(ctx, s);
 }
 

@@ -93,12 +93,12 @@ export function cpuInput(s: State, t: number, subs = true): number {
       const dir = vecBits(side * 6 * M, gdy, 0);
       return s.hold[t] < 18 ? dir | KICK : dir;
     }
-    const shoot = gd < 18 * M || (gd < 27 * M && r < 25);
+    const shoot = gd < 23 * M || (gd < 32 * M && r < 60);
     // Releasing with no direction keeps the facing chosen on the press tick.
     if (held) return shoot && s.hold[t] < 13 ? vecBits(gdx, gdy, 0) | KICK : 0;
     if (shoot) return vecBits(gdx, gdy, 0) | KICK;
-    const threat = s.teams[1 - t].find((o) => !o.off && near(o, me.x, me.y, (45 * M) / 10) && (o.y - me.y) * a > -M);
-    if (threat || r < 8) {
+    const threat = s.teams[1 - t].find((o) => !o.off && near(o, me.x, me.y, 6 * M) && (o.y - me.y) * a > -M);
+    if (threat || r < 40) {
       const q = freeMateAhead(s, t, me);
       if (q) return vecBits(q.x - me.x, q.y - me.y, 0) | KICK;
     }
@@ -115,6 +115,6 @@ export function cpuInput(s: State, t: number, subs = true): number {
   const inOwnBox = Math.abs(b.y - og) < BOX_DEPTH && Math.abs(b.x - W / 2) < BOX_HALF;
   // No slide with another of theirs in the way: taking him down is a foul.
   const inWay = () => s.teams[1 - t].some((o, i) => i !== s.ownerIdx && !o.off && !o.down && near(o, (me.x + b.x) / 2, (me.y + b.y) / 2, 1500));
-  if (s.ownerTeam === 1 - t && (s.ownerIdx > 0 || s.noHands) && near(me, b.x, b.y, 2250) && r < (inOwnBox ? 15 : 60) && !inWay()) bits |= KICK;
+  if (s.ownerTeam === 1 - t && (s.ownerIdx > 0 || s.noHands) && near(me, b.x, b.y, 2250) && r < (inOwnBox ? 6 : 22) && !inWay()) bits |= KICK;
   return bits;
 }

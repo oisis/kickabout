@@ -48,15 +48,16 @@ export const FORMATIONS: { name: string; pos: number[][] }[] = [
 /** Line of a formation slot: 0 keeper, 1 defence, 2 midfield, 3 attack. */
 export const lineOf = (slot: number[], i: number) => (i === 0 ? 0 : slot[1] < 330 ? 1 : slot[1] < 600 ? 2 : 3);
 
-// Pitch surfaces: rolling deceleration (1/SUB units per tick²; 300 is 4.1 m/s²), bounce %, run speed %, grip % (velocity response).
+// Pitch surfaces: rolling deceleration (1/SUB units per tick²; 300 is 4.1 m/s²), bounce %, run speed %, grip % (velocity response),
+// bite % (horizontal speed a hard touch-down costs a flying ball).
 export const PITCHES = [
-  { name: 'Zamarznięta', roll: 160, bounce: 62, run: 96, grip: 22 },
-  { name: 'Błotnista', roll: 580, bounce: 28, run: 86, grip: 70 },
-  { name: 'Mokra', roll: 220, bounce: 40, run: 96, grip: 55 },
-  { name: 'Miękka', roll: 400, bounce: 38, run: 95, grip: 90 },
-  { name: 'Normalna', roll: 300, bounce: 45, run: 100, grip: 100 },
-  { name: 'Sucha', roll: 270, bounce: 52, run: 100, grip: 100 },
-  { name: 'Twarda', roll: 240, bounce: 60, run: 101, grip: 100 },
+  { name: 'Zamarznięta', roll: 160, bounce: 62, run: 96, grip: 22, bite: 6 },
+  { name: 'Błotnista', roll: 580, bounce: 28, run: 86, grip: 70, bite: 25 },
+  { name: 'Mokra', roll: 220, bounce: 40, run: 96, grip: 55, bite: 10 },
+  { name: 'Miękka', roll: 400, bounce: 38, run: 95, grip: 90, bite: 22 },
+  { name: 'Normalna', roll: 300, bounce: 45, run: 100, grip: 100, bite: 18 },
+  { name: 'Sucha', roll: 270, bounce: 52, run: 100, grip: 100, bite: 16 },
+  { name: 'Twarda', roll: 240, bounce: 60, run: 101, grip: 100, bite: 14 },
 ];
 
 export interface TeamSetup { squad: Skills[]; lineup: number[]; tactics: number[][][]; tactic: number }
@@ -153,6 +154,10 @@ export interface State {
   passTo?: number;
   /** Advantage (Law 5): man `i` of team `t` took down man `v`, who has just seen his side shoot; no goal, and the foul is given after all. */
   adv?: { t: number; i: number; v: number } | null;
+  /** Frame of the last heavy first touch. */
+  touched?: number;
+  /** Ticks the ball has been at the owner's feet: the rhythm of his touches. */
+  stride?: number;
   /** Frame on which the ball last struck a post or the bar. */
   frameHit?: number;
 }
@@ -171,6 +176,16 @@ const SUB = 256;
 const PASS_ARRIVE = 100, PASS_TOP = 460;
 /** Off a post or the bar: the ball keeps this much of its speed (%); its move is swept in steps of at most SWEEP. */
 const FRAME_KEEP = 65, SWEEP = 128, HIT_R = BALL_R + POST_R;
+/** A touch-down this hard (vertical units per tick) or harder costs the whole `bite`; softer ones in proportion. */
+const HARD_LANDING = 64;
+/** Ticks from standing to full speed (0.35 s) on a pitch with full grip; braking is half as quick again. */
+const ACCEL_TICKS = 21;
+/** Two men on their feet come no nearer than this (0.5 m). A push never makes a man cover more in a tick than he ran himself, or SHOVE: no jumps. */
+const BODY = 512, SHOVE = 32;
+/** A ball faster than this (11.7 m/s) is not taken dead: it comes off the foot or body first. */
+const CLEAN = 200;
+/** Dribbling: the ball is pushed ahead over TOUCH_OUT ticks and caught up with over the rest of TOUCH. */
+const TOUCH = 24, TOUCH_OUT = 8;
 const GRAVITY = 3, REACH = 520, PASS_MAX_HOLD = 9, STRIKER = 10;
 /** How near a slide must come to take a man down: the man with the ball, any other (less, so chasing stays clean). */
 const HIT_OWNER = 500, HIT_MAN = 400;
@@ -412,9 +427,20 @@ const notReady = (s: State, r: Spot) => dist2(s.teams[r.team][r.idx], r.x, r.y) 
 const allowed = (s: State, t: number, x: number, y: number): [number, number] =>
   restartWaits(s) && s.set!.team !== t ? legalSpot(s, s.set!, x, y, LEGAL_PAD) : [x, y];
 
+/** Something pushes the man by (nx, ny): he loses the part of his velocity that goes against it. */
+function block(p: Player, nx: number, ny: number) {
+  const dot = p.ax * nx + p.ay * ny, n2 = nx * nx + ny * ny;
+  if (dot < 0) { p.ax -= div(dot * nx, n2); p.ay -= div(dot * ny, n2); }
+}
+
 /** Players inside the forbidden zone are put on its edge, a penalty keeper back on his line. */
 function keepDistance(s: State, r: Spot) {
-  s.teams.forEach((team, t) => team.forEach((p, i) => { if (!p.off && held(r, t, i)) [p.x, p.y] = legalSpot(s, r, p.x, p.y); }));
+  s.teams.forEach((team, t) => team.forEach((p, i) => {
+    if (p.off || !held(r, t, i)) return;
+    const [x, y] = legalSpot(s, r, p.x, p.y);
+    block(p, x - p.x, y - p.y);
+    p.x = x; p.y = y;
+  }));
   if (keeperOffLine(s, r)) Object.assign(s.teams[1 - r.team][0], { x: W / 2, y: ownGoalY(s, 1 - r.team) });
 }
 
@@ -438,8 +464,14 @@ function home(s: State, t: number, i: number): [number, number] {
  * position; level is onside. It is the second-last opponent, the ball or halfway, whichever is furthest up.
  */
 export function offsideLine(s: State, t: number): number {
-  const a = atk(s, t), depth = s.teams[1 - t].filter(active).map((p) => p.y * a).sort((x, y) => y - x);
-  return a * Math.max(depth[1], s.ball.y * a, (H / 2) * a);
+  const a = atk(s, t);
+  let last = -Infinity, second = -Infinity; // no filter and sort: this runs for every man on every tick
+  for (const p of s.teams[1 - t]) {
+    if (p.off) continue;
+    const d = p.y * a;
+    if (d > last) { second = last; last = d; } else if (d > second) second = d;
+  }
+  return a * Math.max(second, s.ball.y * a, (H / 2) * a);
 }
 
 /** There is no offside at a penalty, nor straight from a throw-in, a corner or a goal kick. */
@@ -493,10 +525,15 @@ function offence(s: State, t: number, i: number): boolean {
   return true;
 }
 
-function steer(p: Player, tx: number, ty: number, max: number) {
+/** How much a man heading for speed `top` may change his velocity in a tick: less with less grip (ice: long slides). */
+const accel = (s: State, top: number) => Math.ceil((top * (50 + PITCHES[s.pitch].grip)) / (150 * ACCEL_TICKS));
+const braking = (s: State, top: number) => div(accel(s, top) * 3, 2);
+
+function steer(s: State, p: Player, tx: number, ty: number, max: number) {
   const dx = tx - p.x, dy = ty - p.y, d = isqrt(dx * dx + dy * dy);
   if (d < 160) { p.vx = p.vy = 0; return; }
-  const v = Math.min(max, div(d, 5));
+  // Slow enough to stop there, not to circle it; a dive (faster than he runs) goes flat out.
+  const v = Math.min(max, div(d, 5), max > runSpeed(s, p) ? max : isqrt(d * braking(s, max)));
   p.vx = div(dx * v, d); p.vy = div(dy * v, d);
   p.fx = div(dx * 1000, d); p.fy = div(dy * 1000, d);
 }
@@ -600,24 +637,69 @@ function kickoff(s: State, team: number) {
 function give(s: State, t: number, i: number) {
   s.ownerTeam = t; s.ownerIdx = i; s.lastTouch = t; s.lastIdx = i;
   s.after = null;
+  s.stride = 0;
   s.noHands = false;
   if (i > 0) s.controlled[t] = i;
   else s.keeperHold = 0;
   dribble(s);
 }
 
+/** A man's velocity goes towards the wanted one with weight; a slide, a keeper's dive and a fall are as sudden as before. */
 function movePlayers(s: State) {
-  const grip = PITCHES[s.pitch].grip;
   for (const team of s.teams) {
     for (const p of team) {
       if (p.off) continue;
-      // Slides and standing still are not affected by grip, so ice still lets you stop a slide.
-      p.ax = p.slide || grip === 100 ? p.vx : p.ax + div((p.vx - p.ax) * grip, 100);
-      p.ay = p.slide || grip === 100 ? p.vy : p.ay + div((p.vy - p.ay) * grip, 100);
+      const dx = p.vx - p.ax, dy = p.vy - p.ay, d = isqrt(dx * dx + dy * dy);
+      const run = runSpeed(s, p), lunge = Math.max(p.vx * p.vx + p.vy * p.vy, p.ax * p.ax + p.ay * p.ay) > run * run;
+      const limit = dx * p.ax + dy * p.ay < 0 ? braking(s, run) : accel(s, run);
+      if (p.slide || p.down || lunge || d <= limit) { p.ax = p.vx; p.ay = p.vy; }
+      else { p.ax += div(dx * limit, d); p.ay += div(dy * limit, d); }
       p.x = clamp(p.x + p.ax, -3 * M, W + 3 * M);
       p.y = clamp(p.y + p.ay, -3 * M, H + 3 * M);
     }
   }
+  separate(s);
+}
+
+/**
+ * Men on their feet do not run through each other. All pushes are worked out from where everybody is, then
+ * made at once, so neither team goes first. Of a pair, whoever runs into the other gives way (a man shielding
+ * the ball is not bulldozed), and each steps to his own right to get round. Sliding and lying men are no obstacle.
+ */
+function separate(s: State) {
+  // Positions in plain arrays: the pair loop runs 231 times a tick.
+  const men: Player[] = [], xs: number[] = [], ys: number[] = [];
+  for (const team of s.teams) for (const p of team) if (!p.off && !p.slide && !p.down) { men.push(p); xs.push(p.x); ys.push(p.y); }
+  let push: number[][] | null = null;
+  for (let i = 0; i < men.length; i++) {
+    for (let j = i + 1; j < men.length; j++) {
+      let dx = xs[i] - xs[j];
+      if (dx >= BODY || dx <= -BODY) continue;
+      const dy = ys[i] - ys[j];
+      if (dx * dx + dy * dy >= BODY * BODY) continue;
+      const a = men[i], b = men[j];
+      if (!dx && !dy) dx = 1;
+      const d = isqrt(dx * dx + dy * dy), gap = BODY - d;
+      const wa = Math.max(0, -(a.ax * dx + a.ay * dy)), wb = Math.max(0, b.ax * dx + b.ay * dy);
+      push ??= men.map(() => [0, 0]);
+      for (const [k, sign, w] of [[i, 1, wa], [j, -1, wb]]) {
+        const out = wa + wb ? Math.ceil((gap * w) / (wa + wb)) : (gap + 1) >> 1, side = wa + wb ? out >> 1 : 0;
+        push[k][0] += sign * div(dx * out - dy * side, d);
+        push[k][1] += sign * div(dy * out + dx * side, d);
+      }
+    }
+  }
+  if (!push) return;
+  men.forEach((p, i) => {
+    const [px, py] = push![i];
+    if (!px && !py) return;
+    // His step this tick with the push in it.
+    const sx = p.ax + px, sy = p.ay + py, n = isqrt(sx * sx + sy * sy), most = Math.max(isqrt(p.ax * p.ax + p.ay * p.ay), SHOVE);
+    const x = (n > most ? div(sx * most, n) : sx) - p.ax, y = (n > most ? div(sy * most, n) : sy) - p.ay;
+    // Nobody is shoved off the pitch.
+    p.x = clamp(p.x + x, Math.min(p.x, 0), Math.max(p.x, W));
+    p.y = clamp(p.y + y, Math.min(p.y, 0), Math.max(p.y, H));
+  });
 }
 
 function deadBall(s: State) {
@@ -633,12 +715,12 @@ function deadBall(s: State) {
     for (let t = 0; t < 2; t++) {
       s.teams[t].forEach((p, i) => {
         if (p.off) return;
-        if (r && r.team === t && r.idx === i) return steer(p, r.x, r.y, runSpeed(s, p));
+        if (r && r.team === t && r.idx === i) return steer(s, p, r.x, r.y, runSpeed(s, p));
         let [x, y] = home(s, t, i);
         if (r && r.type === 'penalty' && i === 0 && t !== r.team) [x, y] = [W / 2, ownGoalY(s, t)];
         // Once the pause is over a player too close takes the shortest way out.
         if (r && held(r, t, i)) [x, y] = legalSpot(s, r, late ? p.x : x, late ? p.y : y, LEGAL_PAD);
-        steer(p, x, y, runSpeed(s, p));
+        steer(s, p, x, y, runSpeed(s, p));
       });
     }
     movePlayers(s);
@@ -740,14 +822,14 @@ function live(s: State, inputs: readonly number[]) {
         p.vx = p.vy = 0;
       } else if (i === 0 && !takes(s, t, i)) keeper(s, t);
       else if (i === s.controlled[t]) control(s, t, p, inputs[t] | 0);
-      else if (i === helper) steer(p, b.x, b.y, div(runSpeed(s, p) * 9, 10));
+      else if (i === helper) steer(s, p, b.x, b.y, div(runSpeed(s, p) * 9, 10));
       else {
         let [x, y] = allowed(s, t, ...home(s, t, i)), pace = 85;
         if (holds) {
           if ((y - line) * a > -ONSIDE_MARGIN) y = line - a * ONSIDE_MARGIN;
           if ((p.y - line) * a > 0) pace = 100; // caught offside: hurry back
         }
-        steer(p, x, y, div(runSpeed(s, p) * pace, 100));
+        steer(s, p, x, y, div(runSpeed(s, p) * pace, 100));
       }
     });
   }
@@ -870,6 +952,8 @@ function control(s: State, t: number, p: Player, inp: number) {
   const [dx, dy] = dirVec(inp);
   const penalty = !!s.pk && !s.pk.kicked, taking = own && restartWaits(s);
   const locked = penalty || taking; // the taker only aims
+  // His own first touch has put the ball a step away: the button is for that ball, not for a tackle.
+  const b = s.ball, near = s.ownerTeam < 0 && s.frame - (s.touched ?? -TICK_HZ) < TICK_HZ && s.lastTouch === t && s.lastIdx === s.controlled[t];
   if ((dx || dy) && !locked) {
     const v = own ? dribbleSpeed(s, p) : runSpeed(s, p);
     p.fx = dx; p.fy = dy; p.vx = div(dx * v, 1000); p.vy = div(dy * v, 1000);
@@ -879,11 +963,11 @@ function control(s: State, t: number, p: Player, inp: number) {
   }
   if (inp & KICK) {
     if (!locked || !(prev & KICK) || s.hold[t]) s.hold[t]++; // a button held since before the whistle does not kick
-    if (!(prev & KICK) && !own && s.ownerTeam !== t && !s.pk && !restartWaits(s)) {
+    if (!(prev & KICK) && !own && !(near && dist2(p, b.x, b.y) < 4 * M * M) && s.ownerTeam !== t && !s.pk && !restartWaits(s)) {
       p.slide = 18; p.played = false; p.vx = div(p.fx * 190, 1000); p.vy = div(p.fy * 190, 1000);
     }
   } else {
-    if (prev & KICK && own && s.hold[t]) {
+    if (prev & KICK && (own || (near && !p.slide && dist2(p, b.x, b.y) < M * M && b.z < 800)) && s.hold[t]) {
       kick(s, t, p, penalty ? Math.max(s.hold[t], PASS_MAX_HOLD) : s.hold[t]); // a penalty is always a shot
     }
     s.hold[t] = 0;
@@ -982,11 +1066,19 @@ function aftertouch(s: State, inputs: readonly number[]) {
   if (along > 500 && b.z > 0) b.vz -= LIFT; // push forward: dip
 }
 
+/**
+ * The owner's ball: at his foot while he stands; on the run he pushes it ahead and catches it up, further the
+ * faster he goes and the weaker his control. A keeper keeps it close.
+ */
 function dribble(s: State) {
-  const p = s.teams[s.ownerTeam][s.ownerIdx], b = s.ball;
-  b.x = p.x + div(p.fx * 360, 1000); b.y = p.y + div(p.fy * 360, 1000);
+  const p = s.teams[s.ownerTeam][s.ownerIdx], b = s.ball, x0 = b.x, y0 = b.y;
+  const t = (s.stride = (s.stride ?? 0) + 1) % TOUCH;
+  const wave = t < TOUCH_OUT ? div(t * 1000, TOUCH_OUT) : div((TOUCH - t) * 1000, TOUCH - TOUCH_OUT);
+  const lead = s.ownerIdx ? (12 - p.co) * wave : 0; // ticks of his own run that the ball is ahead, ×1000
+  b.x = p.x + div(p.fx * 360, 1000) + div(p.ax * lead, 1000); b.y = p.y + div(p.fy * 360, 1000) + div(p.ay * lead, 1000);
   b.z = 0; b.vx = p.ax; b.vy = p.ay; b.vz = 0;
   if (!s.ownerIdx) b.y = clamp(b.y, KEEPER_LINE, H - KEEPER_LINE); // a keeper never carries it over a goal line
+  else if (strikeFrame(s, x0, y0, 0)) { s.ownerTeam = s.ownerIdx = -1; p.cool = 6; } // run into a post: it comes off
 }
 
 const NET_DEPTH = 2 * M;
@@ -1057,6 +1149,8 @@ function freeBall(s: State) {
   } else {
     b.z = 0;
     if (b.vz < 0) {
+      const kept = 100 * HARD_LANDING - pitch.bite * Math.min(-b.vz, HARD_LANDING);
+      vx = div(vx * kept, 100 * HARD_LANDING); vy = div(vy * kept, 100 * HARD_LANDING);
       b.vz = -div(b.vz * pitch.bounce, 100);
       if (b.vz < 8) b.vz = 0;
     }
@@ -1103,11 +1197,11 @@ function keeper(s: State, t: number) {
   const incoming = gy === 0 ? -b.vy : b.vy;
   if (!s.pk && s.ownerTeam < 0 && incoming > 250 && dist < BOX_DEPTH) { // a penalty is a guess, not a read
     const xAt = b.x + div(b.vx * Math.abs(k.y - b.y), incoming);
-    if (Math.abs(xAt - W / 2) < GOAL_HALF + M) { steer(k, xAt, k.y, div(runSpeed(s, k) * (15 + k.gk), 10)); return; }
+    if (Math.abs(xAt - W / 2) < GOAL_HALF + M) { steer(s, k, xAt, k.y, div(runSpeed(s, k) * (20 + k.gk), 10)); return; }
   }
   let tx = clamp(b.x, W / 2 - GOAL_HALF, W / 2 + GOAL_HALF), ty = gy + a * M;
   if (s.pk) { // committed to the guessed side at the kick: a dive, not a read of the shot
-    steer(k, W / 2 + s.pk.dive * div(GOAL_HALF * 6, 10), gy, div(runSpeed(s, k) * (15 + k.gk), 10));
+    steer(s, k, W / 2 + s.pk.dive * div(GOAL_HALF * 6, 10), gy, div(runSpeed(s, k) * (20 + k.gk), 10));
     return;
   }
   else if (dist < BOX_DEPTH && Math.abs(b.x - W / 2) < BOX_HALF) {
@@ -1117,7 +1211,7 @@ function keeper(s: State, t: number) {
     if (s.ownerTeam < 0 && s.lastTouch === t && s.passTo === 0) [tx, ty] = [b.x, b.y];
   }
   [tx, ty] = allowed(s, t, tx, ty); // at a free kick close to goal he stays on his line
-  steer(k, tx, ty, runSpeed(s, k));
+  steer(s, k, tx, ty, runSpeed(s, k));
 }
 
 function keeperSave(s: State, t: number) {
@@ -1135,7 +1229,7 @@ function keeperSave(s: State, t: number) {
   if (k.cool && !backPass) return;
   if (Math.abs(b.y - gy) > BOX_DEPTH || Math.abs(b.x - W / 2) > BOX_HALF) return;
   const d2 = dist2(k, b.x, b.y);
-  if (d2 > 1300 * 1300 || b.z > CROSSBAR + 200) return;
+  if (d2 > 1500 * 1500 || b.z > CROSSBAR + 200) return;
   if (s.ownerTeam >= 0 && d2 > 600 * 600) return; // only snatch from a dribbler up close
   if (s.ownerTeam < 0 && s.lastTouch === t && s.noHands) { // Law 12: he takes it down with his feet, facing upfield
     if (b.z > CHEST) return;
@@ -1288,8 +1382,27 @@ function contest(s: State) {
         if (active(p) && !p.down && !p.slide && !p.cool && !barred(s, t, i) && !leaves(s, t, i) && d < bd) { bd = d; bt = t; bi = i; }
       }
     }
-    if (bt >= 0 && !offence(s, bt, bi)) give(s, bt, bi);
+    if (bt >= 0 && !offence(s, bt, bi)) receive(s, bt, bi);
   }
+}
+
+/**
+ * The first touch. A slow ball is taken; a fast one comes off him and runs loose, the less far the better his
+ * control: a good one sends it on a step the way he faces, a poor one lets it rebound metres away.
+ */
+function receive(s: State, t: number, i: number) {
+  const b = s.ball, p = s.teams[t][i], speed = isqrt(b.vx * b.vx + b.vy * b.vy);
+  if (speed <= CLEAN) return give(s, t, i);
+  const rest = div((speed - CLEAN / 2) * (11 - p.co), 20), ux = div(b.vx * 1000, speed), uy = div(b.vy * 1000, speed);
+  const wild = (10 - p.co) * 100, skew = rnd(s, 2 * wild + 1) - wild;
+  const dx = p.fx * p.co - ux * (9 - p.co) - div(uy * skew, 100), dy = p.fy * p.co - uy * (9 - p.co) + div(ux * skew, 100);
+  const len = isqrt(dx * dx + dy * dy) || 1;
+  b.vx = p.ax + div(dx * rest, len); b.vy = p.ay + div(dy * rest, len); b.vz = 15;
+  // Off an opponent's ball the keeper may use his hands; a team-mate's kick stays one until it is played.
+  if (s.lastTouch !== t) s.noHands = false;
+  s.lastTouch = t; s.lastIdx = i; p.cool = 6; s.after = null; s.touched = s.frame;
+  if (i > 0) s.controlled[t] = i;
+  judge(s);
 }
 
 function header(s: State) {
@@ -1304,7 +1417,7 @@ function header(s: State) {
   }
   if (bt < 0) return;
   // His own side takes a throw-in down instead of heading it, often straight back into touch.
-  if (s.set?.type === 'throw' && s.set.team === bt) { if (b.z < CHEST) give(s, bt, bi); return; }
+  if (s.set?.type === 'throw' && s.set.team === bt) { if (b.z < CHEST) receive(s, bt, bi); return; }
   if (offence(s, bt, bi)) return;
   const p = s.teams[bt][bi];
   let dx = bi === s.controlled[bt] ? p.fx : 0, dy = bi === s.controlled[bt] ? p.fy : atk(s, bt) * 1000;
@@ -1326,7 +1439,7 @@ function out(s: State, team: number, type: RestartType, x: number, y: number, la
   const crossed = type === 'throw' || type === 'corner' || type === 'goalkick';
   s.phase = 'out'; s.timer = type === 'penalty' ? 90 : crossed ? 60 + OUT_ROLL : 60; s.restart = { type, team, idx, x, y };
   if (s.penaltyKick && s.tick >= periodEnd(s)) return endPeriod(s); // time was up: no restart after the penalty
-  for (const p of s.teams.flat()) p.slide = 0; // the whistle ends every slide
+  for (const p of s.teams.flat()) if (p.slide) p.slide = p.ax = p.ay = 0; // the whistle ends every slide
   if (crossed) { s.ownerTeam = s.ownerIdx = -1; s.after = null; } // ball rolls on over the line first (see deadBall)
   else placeBall(s, x, y);
   say(s, label);
