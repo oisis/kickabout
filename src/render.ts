@@ -2,7 +2,7 @@
 // Reads state only; camera smoothing lives here and never feeds back into the sim.
 import {
   type State, type Player, W, H, M, GOAL_HALF, CROSSBAR, BOX_HALF, BOX_DEPTH,
-  AREA_HALF, AREA_DEPTH, CIRCLE_R, PEN_SPOT, minute, restartWaits,
+  AREA_HALF, AREA_DEPTH, CIRCLE_R, PEN_SPOT, BALL_R, LINE_HALF, minute, restartWaits,
 } from './sim.ts';
 import { type Controls, STICK_R, PAUSE_BTN, MIC_BTN, SHOT_BTN, PASS_BTN } from './input.ts';
 import type { MatchInfo } from './store.ts';
@@ -52,7 +52,7 @@ function pitch(ctx: CanvasRenderingContext2D, surface: number) {
     ctx.fillRect(-ext, y, W + 2 * ext, 5 * M);
   }
   ctx.strokeStyle = surface === 0 ? 'rgba(80,90,120,0.8)' : 'rgba(255,255,255,0.9)';
-  ctx.lineWidth = 0.12 * M;
+  ctx.lineWidth = 2 * LINE_HALF;
   ctx.strokeRect(0, 0, W, H);
   line(ctx, 0, H / 2, W, H / 2);
   circle(ctx, W / 2, H / 2, CIRCLE_R, false);
@@ -304,7 +304,9 @@ function lying(ctx: CanvasRenderingContext2D, p: Player, shirt: string, shorts: 
 
 /** A classic black-and-white ball (centre pentagon, five patches at the rim) that turns as it rolls. */
 function ball(ctx: CanvasRenderingContext2D, s: State) {
-  const b = s.ball, r = 0.28 * M * (1 + b.z / (8 * M)), x = b.x, y = b.y - b.z - 0.22 * M;
+  const b = s.ball;
+  const r = (BALL_R - 0.025 * M) * (1 + b.z / (8 * M)); // less half the outline
+  const x = b.x, y = b.y - b.z - 0.22 * M;
   if (!inHands(s)) ellipse(ctx, b.x + b.z * 0.3, b.y, 0.26 * M, 0.13 * M, 'rgba(0,0,0,0.35)'); // held: the thrower's shadow is enough
   ctx.save();
   ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);

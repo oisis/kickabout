@@ -15,6 +15,10 @@ export const AREA_HALF = 9380;
 export const AREA_DEPTH = 5632;
 export const CIRCLE_R = 9370;
 export const PEN_SPOT = 11264;
+export const BALL_R = 312; // the ball as drawn on the ground (render.ts), outline included
+export const LINE_HALF = 61; // half the width of a drawn pitch line
+/** How far past a line's coordinate the centre is when the whole ball is over its outer edge (Laws 9, 10). */
+const OUT = LINE_HALF + BALL_R;
 
 // Input word: bits 0-4 controls, 5-7 command, 8-15 and 16-23 command arguments.
 export const UP = 1, DOWN = 2, LEFT = 4, RIGHT = 8, KICK = 16;
@@ -826,14 +830,14 @@ function dribble(s: State) {
   if (!s.ownerIdx) b.y = clamp(b.y, KEEPER_LINE, H - KEEPER_LINE); // a keeper never carries it over a goal line
 }
 
-const NET_DEPTH = 2 * M, BALL_R = 250;
+const NET_DEPTH = 2 * M;
 
 /** After a goal the ball stays in the net: the side netting, back and roof soak it up. */
 function netBall(s: State) {
   const b = s.ball, top = b.y < H / 2, line = top ? 0 : H;
   if (top ? b.y > line : b.y < line) return; // not over the line yet
   const back = top ? -NET_DEPTH + BALL_R : H + NET_DEPTH - BALL_R;
-  if (top ? b.y < back : b.y > back) { b.y = back; b.vy = -div(b.vy, 4); }
+  if (top ? b.y < back : b.y > back) { b.y = back; b.vy = -div(b.vy, 6); } // soft enough not to roll back out
   const lo = W / 2 - GOAL_HALF + BALL_R, hi = W / 2 + GOAL_HALF - BALL_R;
   if (b.x < lo || b.x > hi) { b.x = clamp(b.x, lo, hi); b.vx = -div(b.vx, 3); }
   if (b.z > CROSSBAR - BALL_R) { b.z = CROSSBAR - BALL_R; b.vz = Math.min(b.vz, 0); }
@@ -1075,15 +1079,15 @@ function out(s: State, team: number, type: RestartType, x: number, y: number, la
 function rules(s: State) {
   const b = s.ball;
   if (s.period === 4 && s.pk) {
-    const inGoal = b.y < 0 && Math.abs(b.x - W / 2) < GOAL_HALF && b.z < CROSSBAR;
+    const inGoal = b.y < -OUT && Math.abs(b.x - W / 2) < GOAL_HALF && b.z < CROSSBAR;
     const stopped = s.pk.kicked && (s.pk.t > 200 || (b.vx === 0 && b.vy === 0 && b.vz === 0) || s.ownerIdx === 0);
     if (inGoal) penaltyResult(s, true);
-    else if (b.y < 0 || b.x < 0 || b.x > W || stopped) penaltyResult(s, false);
+    else if (b.y < -OUT || b.x < -OUT || b.x > W + OUT || stopped) penaltyResult(s, false);
     return;
   }
   if (s.pk && s.pk.kicked && s.pk.t > 30) s.pk = null; // penalty taken: play on
-  if (b.x < 0 || b.x > W) return out(s, 1 - s.lastTouch, 'throw', clamp(b.x, 0, W), clamp(b.y, 0, H), 'throw');
-  if (b.y >= 0 && b.y <= H) return;
+  if (b.x < -OUT || b.x > W + OUT) return out(s, 1 - s.lastTouch, 'throw', clamp(b.x, 0, W), clamp(b.y, 0, H), 'throw');
+  if (b.y >= -OUT && b.y <= H + OUT) return;
   const end = b.y < 0 ? (s.sides[0] === -1 ? 1 : 0) : s.sides[0] === -1 ? 0 : 1; // team defending this end
   // Law 15: no goal straight from a throw-in (s.set lasts until another player touches the ball): goal kick or corner.
   if (Math.abs(b.x - W / 2) < GOAL_HALF && b.z < CROSSBAR && s.set?.type !== 'throw') {

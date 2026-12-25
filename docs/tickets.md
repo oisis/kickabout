@@ -45,7 +45,7 @@ Status: approved 2026-12-25.
 
 ## Group 3: Ball, offside, fouls (branch: feature/match-engine-3, base: ee091d0)
 
-- [ ] T3.1: The whole ball must cross the line for a goal or out (Laws 9, 10), using the drawn ball size. Files: `src/sim.ts`, tests. Done when: centre over the line is play on, whole ball over is a goal or out.
+- [x] T3.1: The whole ball must cross the line for a goal or out (Laws 9, 10), using the drawn ball size. Files: `src/sim.ts`, tests. Done when: centre over the line is play on, whole ball over is a goal or out.
 - [ ] T3.2: Back-pass (Law 12): the keeper plays it with his feet, can be challenged and releases it quickly. Hands stay allowed after a header. Files: `src/sim.ts`, tests. Done when: both cases are tested.
 - [ ] T3.3: Forwards hold the offside line by themselves, because the player cannot steer them. Files: `src/sim.ts`, tests. Done when: a very attacking custom tactic gives about 0 offside receptions in 100 matches (today 178).
 - [ ] T3.4: Offside (Law 11) with an indirect free kick, a whistle and the one-word label from T7.5. Files: `src/sim.ts`, `src/ai.ts`, `src/match.ts`, `src/i18n.ts`, `src/lang.ts`, tests. Done when: tests cover offside, level, own half, throw-in, corner, goal kick and a rebound off the keeper. Needs T2.2, T3.3.

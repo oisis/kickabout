@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { newMatch, step, cmd, W, H, M, CIRCLE_R, PEN_SPOT, BOX_HALF, BOX_DEPTH, GOAL_HALF, KICK, UP, DOWN, LEFT, RIGHT, CMD_PAUSE, CMD_SUB, type State, type MatchSetup } from '../src/sim.ts';
+import { newMatch, step, cmd, W, H, M, CIRCLE_R, PEN_SPOT, BALL_R, LINE_HALF, BOX_HALF, BOX_DEPTH, GOAL_HALF, KICK, UP, DOWN, LEFT, RIGHT, CMD_PAUSE, CMD_SUB, type State, type MatchSetup } from '../src/sim.ts';
 import { cpuInput } from '../src/ai.ts';
 import { TEAMS, teamSetup } from '../src/data.ts';
 
@@ -64,6 +64,21 @@ test('ball crossing the line between the posts is a goal', () => {
   Object.assign(s.ball, { x: W / 2, y: M, z: 0, vx: 0, vy: -200, vz: 0 });
   for (let i = 0; i < 20; i++) step(s, [0, 0]);
   assert.deepEqual(s.score, [1, 0]);
+});
+
+test('the ball is out, or in the goal, only when the whole of it is over the outer edge of the line', () => {
+  const at = (x: number, y: number) => {
+    const s = newMatch(1, setup());
+    s.phase = 'play';
+    for (const p of s.teams.flat()) Object.assign(p, { x: M, y: H / 2 }); // nobody near the ball
+    Object.assign(s.ball, { x, y, z: 0, vx: 0, vy: 0, vz: 0 });
+    step(s, [0, 0]);
+    return s.phase;
+  };
+  const edge = LINE_HALF + BALL_R; // still touching the line
+  for (const [x, y] of [[-edge, H / 4], [W + edge, H / 4], [W / 4, -edge], [W / 4, H + edge], [W / 2, -edge], [W / 2, H + edge]]) assert.equal(at(x, y), 'play', `${x},${y}`);
+  for (const [x, y] of [[-edge - 1, H / 4], [W + edge + 1, H / 4], [W / 4, -edge - 1], [W / 4, H + edge + 1]]) assert.equal(at(x, y), 'out', `${x},${y}`);
+  for (const y of [-edge - 1, H + edge + 1]) assert.equal(at(W / 2, y), 'goal', `${y}`);
 });
 
 test('pause and substitution commands change state deterministically', () => {
@@ -152,7 +167,7 @@ test('aftertouch: holding sideways after a kick curves the ball, pulling back li
 test('a ball kicked into touch rolls over the line, then is placed on it for the throw-in', () => {
   const s = newMatch(1, setup());
   while (s.phase !== 'play') step(s, [0, 0]);
-  Object.assign(s.ball, { x: W - 100, y: 50 * M, z: 0, vx: 150, vy: 0, vz: 0 });
+  Object.assign(s.ball, { x: W + 300, y: 50 * M, z: 0, vx: 150, vy: 0, vz: 0 });
   s.ownerTeam = s.ownerIdx = -1; s.lastTouch = 0;
   step(s, [0, 0]);
   assert.equal(s.phase, 'out');
@@ -371,7 +386,7 @@ test('no goal straight from a throw-in: a goal kick at the far end, a corner at 
         assert.deepEqual([s.ownerTeam, s.ownerIdx], [toucher, 5]);
         s.ownerTeam = s.ownerIdx = -1; p.cool = 60;
       }
-      Object.assign(s.ball, { x: W / 2, y: line - Math.sign(vy) * 100, z: 0, vx: 0, vy, vz: 0 });
+      Object.assign(s.ball, { x: W / 2, y: line + Math.sign(vy) * 200, z: 0, vx: 0, vy, vz: 0 });
       step(s, [0, 0]);
       const where = `line ${line} toucher ${toucher}`;
       if (toucher === null) assert.deepEqual([s.phase, s.restart?.type, s.restart?.team, s.score], ['out', type, 0, [0, 0]], where);
@@ -398,9 +413,9 @@ test('a throw-in or corner cannot be sent off the pitch over the line it was tak
   const sticks = [UP, DOWN, LEFT, RIGHT, UP | LEFT, UP | RIGHT, DOWN | LEFT, DOWN | RIGHT];
   // Ball about to cross: both touchlines, then all four corners (the defending team touched it last).
   const exits = [
-    { x: 100, vx: -150, lastTouch: 0 }, { x: W - 100, vx: 150, lastTouch: 1 },
-    { x: M, y: 100, vy: -150, lastTouch: 1 }, { x: W - M, y: 100, vy: -150, lastTouch: 1 },
-    { x: M, y: H - 100, vy: 150, lastTouch: 0 }, { x: W - M, y: H - 100, vy: 150, lastTouch: 0 },
+    { x: -300, vx: -150, lastTouch: 0 }, { x: W + 300, vx: 150, lastTouch: 1 },
+    { x: M, y: -300, vy: -150, lastTouch: 1 }, { x: W - M, y: -300, vy: -150, lastTouch: 1 },
+    { x: M, y: H + 300, vy: 150, lastTouch: 0 }, { x: W - M, y: H + 300, vy: 150, lastTouch: 0 },
   ];
   const kickers: (number | 'cpu' | 'auto')[] = ['cpu', 'auto', ...sticks];
   for (let seed = 1; seed <= 30; seed++) {
