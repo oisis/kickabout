@@ -611,7 +611,7 @@ function live(s: State, inputs: readonly number[]) {
   else { aftertouch(s, inputs); freeBall(s); }
   contest(s);
   if (s.set?.taken && (s.lastTouch !== s.set.team || s.lastIdx !== s.set.idx)) s.set = null; // touched by another player
-  if (s.ownerTeam >= 0) s.stats.poss[s.ownerTeam]++;
+  if (s.ownerTeam >= 0 && !restartWaits(s)) s.stats.poss[s.ownerTeam]++;
   if (s.pk && s.pk.kicked) s.pk.t++;
   else if (s.pk && s.phase === 'play' && ++s.pk.wait > 600 && s.ownerTeam === s.pk.team) kick(s, s.pk.team, s.teams[s.pk.team][s.pk.idx], 20); // nobody shoots in 10 s (a player left the phone): he shoots himself
   rules(s);
@@ -646,6 +646,7 @@ export function level(s: State): boolean {
 function endPeriod(s: State) {
   const tied = level(s);
   placeBall(s, W / 2, H / 2);
+  s.restart = null;
   if (s.period === 0 || s.period === 2) { s.phase = 'half'; s.timer = 180; say(s, 'half'); return; }
   if (s.period === 1 && tied && s.extraTime) { s.phase = 'half'; s.timer = 180; say(s, 'et'); return; }
   if (tied && s.penalties) { s.period = 3; s.phase = 'half'; s.timer = 180; say(s, 'shootout'); return; }

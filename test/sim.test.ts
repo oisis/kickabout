@@ -233,8 +233,10 @@ test('a kick-off taker who only runs cannot take the ball away', () => {
   const sticks = [UP, DOWN, LEFT, RIGHT, UP | LEFT, UP | RIGHT, DOWN | LEFT, DOWN | RIGHT];
   for (let seed = 1; seed <= 200; seed++) {
     const s = whistled(seed), t = s.kickoffTeam;
+    const poss = [...s.stats.poss];
     run(s, t, sticks[seed % 8], 290);
     atCentre(s, `seed ${seed}`);
+    assert.deepEqual(s.stats.poss, poss, `seed ${seed}: waiting is not possession`);
   }
 });
 
@@ -616,6 +618,7 @@ test('a half and a match never end while a penalty waits or is in play', () => {
       }
       assert.ok(s.phase === 'half' || s.phase === 'end', `${where}: ${s.phase}`);
       assert.equal(s.tick, endOfPeriod(s), where);
+      assert.equal(s.restart, null, `${where}: a restart left over from the penalty`); // it would hold up the break and a shoot-out
       outcomes.add(last);
     }
   }
