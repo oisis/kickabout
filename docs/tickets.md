@@ -61,7 +61,7 @@ Status: approved 2026-12-25.
 - [x] T4.4: Cup ties are never decided by home advantage: still level after extra time means penalties. Files: `src/compScreens.ts`, `src/competition.ts`, tests. Done when: extra time on with penalties off ends in a shoot-out.
 - [x] T4.5: Away goals off by default (the option stays); continental finals are one match. Files: `src/competition.ts`, `src/compScreens.ts`, tests. Done when: preset tests pass with a one-leg final.
 
-## Group 5: Physics (branch: feature/match-engine-3, base: PLACEHOLDER)
+## Group 5: Physics (branch: feature/match-engine-3, base: e703095)
 
 - [ ] T5.1: Fix the rounding that slows the ball. Integer truncation takes at least 1 unit per tick, so a lob loses about half its speed before the first bounce instead of about 20%. Files: `src/sim.ts`, tests. Done when: measured drag matches the configured 0.2% per tick within 2%.
 - [ ] T5.2: Natural roll: steady deceleration per surface instead of a sudden stop. Pass strength is recalibrated to it. Files: `src/sim.ts`, tests. Done when: a 15 m/s pass on normal grass rolls 25-30 m, surfaces keep their order (frozen longest, muddy shortest), and a pass to a mate still arrives at a playable speed. Needs T5.1.
@@ -79,19 +79,19 @@ Status: approved 2026-12-25.
 - [ ] T6.4: Support in attack. Team-mates move into free space and make runs, within T3.3's offside line. Files: `src/sim.ts`, `src/ai.ts`, tests. Done when: the ball holder has a free team-mate within 25 m in at least 80% of possession (baseline measured first).
 - [ ] T6.5: Balance after groups 2-6. Files: constants in `src/sim.ts`, `src/ai.ts`. Done when: over 200 CPU matches there are 1.2-2.5 goals per 5-minute match, the stronger team wins more often, and no match hangs.
 
-## Group 7: Mobile look and menu (branch: feature/mobile-ui, base: set at start)
+## Group 7: Mobile look and menu (branch: feature/match-engine-3, base: 3b0d414^)
 
 Follows the approved mock-ups. Works from 360 x 640, in portrait and landscape, inside the safe areas.
 
-- [ ] T7.1: Players and ball: heads show hair and skin only, no eyes or other facial features (the current faces are removed); bigger heads and bodies, dark outline, shorts and socks in kit colours, ring under the controlled player, ring under the pass target, larger ball. Drawing only, sizes in the simulation stay. Files: `src/render.ts`. Done when: screenshots at 360 px and 412 px match the mock-up, and drawing holds 60 fps on the emulator.
-- [ ] T7.2: Pitch surroundings: crowd, boards and goal net as in the mock-up, on all seven surfaces. Files: `src/render.ts`. Done when: there are screenshots of every surface.
+- [x] T7.1: Players and ball: heads show hair and skin only, no eyes or other facial features (the current faces are removed); bigger heads and bodies, dark outline, shorts and socks in kit colours, ring under the controlled player, ring under the pass target, larger ball. Drawing only, sizes in the simulation stay. Files: `src/render.ts`. Done when: screenshots at 360 px and 412 px match the mock-up, and drawing holds 60 fps on the emulator.
+- [x] T7.2: Pitch surroundings: crowd, boards and goal net as in the mock-up, on all seven surfaces. Files: `src/render.ts`. Done when: there are screenshots of every surface.
 - [x] T7.3: Kits that never look alike. Compare colours by difference, not by exact value (today `#dc2626` against `#b91c1c` counts as different). Files: `src/data.ts`, tests. Done when: no pairing of built-in teams falls below the threshold.
-- [ ] T7.4: Less on the pitch. During play the screen shows only the score with the time, pause, stick and two buttons. Buttons are slightly see-through and carry icons instead of words, with names kept for screen readers. The ball holder's name line and the control hints leave the pitch; the ring and the shirt number show who has the ball. Files: `src/render.ts`, `src/input.ts`. Done when: a screenshot of open play has no text except the scoreboard, and touch areas are at least 48 px.
-- [ ] T7.5: Rules shown by drawing, not by text. A restart shows an aiming arrow; offside shows a line on the pitch. The only text is one word under the scoreboard (for example "Spalony") for about 1.5 s; no banners or cards over the pitch except a goal. Files: `src/render.ts`, `src/lang.ts`. Done when: no message covers the middle of the pitch, the ball or the buttons.
+- [x] T7.4: Less on the pitch. During play the screen shows only the score with the time, pause, stick and two buttons. Buttons are slightly see-through and carry icons instead of words, with names kept for screen readers. The ball holder's name line and the control hints leave the pitch; the ring and the shirt number show who has the ball. Files: `src/render.ts`, `src/input.ts`. Done when: a screenshot of open play has no text except the scoreboard, and touch areas are at least 48 px.
+- [x] T7.5: Rules shown by drawing, not by text. A restart shows an aiming arrow; offside shows a line on the pitch. The only text is one word under the scoreboard (for example "Spalony") for about 1.5 s; no banners or cards over the pitch except a goal. Files: `src/render.ts`, `src/lang.ts`. Done when: no message covers the middle of the pitch, the ball or the buttons.
 - [ ] T7.6: Main menu from the mock-up, and one shared style for all other screens. Font: Saira (OFL), bundled as local files so the app works offline; no npm dependency. Files: `index.html`, `src/screens.ts`, `src/ui.ts`, `public/fonts/`, `src/lang.ts`. Done when: the main menu fits 360 x 640 without scrolling, and text contrast is at least 4.5:1.
 - [ ] T7.7: Substitutions on a pitch view: tap a player, then a substitute. Files: `src/screens.ts`, `index.html`, `src/lang.ts`. Done when: a change takes three taps and works in both orientations.
 
-## Group 8: Release documents (branch: feature/mobile-ui)
+## Group 8: Release documents (branch: feature/match-engine-3)
 
 - [ ] T8.1: Documentation: the new rules and new screenshots. Files: `README.md`, `docs/*.md`, `docs/pl/*.md`, `docs/screenshots/`. Done when: every statement matches the code, in both languages.
 

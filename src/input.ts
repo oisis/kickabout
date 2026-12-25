@@ -9,11 +9,33 @@
 import { UP, DOWN, LEFT, RIGHT, KICK, vecBits } from './sim.ts';
 
 export const STICK_R = 60; // CSS px
-export const PAUSE_BTN = { x: -44, y: 44, r: 30 }; // CSS px from the top-right corner
-export const MIC_BTN = { x: -112, y: 44, r: 26 }; // voice chat: mute my microphone
-/** Button centres in CSS px from the bottom-right corner. */
-export const SHOT_BTN = { x: -78, y: -100, r: 52 };
-export const PASS_BTN = { x: -190, y: -62, r: 44 };
+/** Button centres in CSS px from the right edge and from the top (y > 0) or the bottom (y < 0), inside the safe area. */
+export const PAUSE_BTN = { x: -40, y: 40, r: 28 };
+export const MIC_BTN = { x: -40, y: 104, r: 24 }; // voice chat: mute my microphone
+export const SHOT_BTN = { x: -68, y: -112, r: 52 };
+export const PASS_BTN = { x: -180, y: -64, r: 42 };
+
+/** Safe-area insets in CSS px (notch, rounded corners), read at start and on every resize. */
+export const inset = { top: 0, right: 0, bottom: 0, left: 0 };
+
+function watchInsets() {
+  const probe = document.createElement('div');
+  probe.style.cssText = 'position:fixed;visibility:hidden;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)';
+  document.body.append(probe);
+  const read = () => {
+    const css = getComputedStyle(probe);
+    inset.top = parseFloat(css.paddingTop) || 0;
+    inset.right = parseFloat(css.paddingRight) || 0;
+    inset.bottom = parseFloat(css.paddingBottom) || 0;
+    inset.left = parseFloat(css.paddingLeft) || 0;
+  };
+  addEventListener('resize', read);
+  read();
+}
+
+/** Where a button's centre is on the screen, CSS px. */
+export const place = (b: { x: number; y: number }): [number, number] =>
+  [innerWidth - inset.right + b.x, b.y > 0 ? inset.top + b.y : innerHeight - inset.bottom + b.y];
 
 export const PASS = 32, SHOT = 64; // local-only bits, turned into KICK by shape()
 const PASS_PULSE = 3, SHOT_MIN = 10; // frames; the simulation passes below 9 held frames
@@ -57,6 +79,7 @@ export class Controls {
   private padStart = [false, false];
 
   constructor(el: HTMLElement) {
+    if (typeof document !== 'undefined') watchInsets(); // tests run without a page
     addEventListener('keydown', (e) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
       if (KEYS[e.code]) e.preventDefault();
@@ -68,10 +91,10 @@ export class Controls {
     el.addEventListener('pointerdown', (e) => {
       if (e.pointerType === 'mouse') return;
       this.touch = true;
-      if (Math.hypot(e.clientX - (innerWidth + PAUSE_BTN.x), e.clientY - PAUSE_BTN.y) < PAUSE_BTN.r + 10) return this.onPause();
-      if (this.onMic && Math.hypot(e.clientX - (innerWidth + MIC_BTN.x), e.clientY - MIC_BTN.y) < MIC_BTN.r + 8) return this.onMic();
+      const d = (b: { x: number; y: number }) => { const [x, y] = place(b); return Math.hypot(e.clientX - x, e.clientY - y); };
+      if (d(PAUSE_BTN) < PAUSE_BTN.r + 10) return this.onPause();
+      if (this.onMic && d(MIC_BTN) < MIC_BTN.r + 8) return this.onMic();
       el.setPointerCapture(e.pointerId);
-      const d = (b: { x: number; y: number }) => Math.hypot(e.clientX - (innerWidth + b.x), e.clientY - (innerHeight + b.y));
       // Right side: whichever button is nearer. On a narrow phone PASS reaches into the left side.
       if (e.clientX > innerWidth * 0.55 || d(PASS_BTN) <= PASS_BTN.r) {
         const shot = d(SHOT_BTN) <= d(PASS_BTN);

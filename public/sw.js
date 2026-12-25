@@ -3,13 +3,13 @@ const CACHE = 'kickabout-2'; // 'kickabout' (up to 2.5.0) also kept API answers
 const ROOT = new URL('./', location.href); // the game's directory: /play/ on the website, / elsewhere
 // Build files are named name-<hash>.ext: all releases of one file share a stem.
 const stem = (path) => path.replace(/-[\w-]{8}(\.\w+)$/, '$1');
-// The game page and the build files it names: enough to play offline after one visit. Sounds
+// The game page and the build files and fonts it names: enough to play offline after one visit. Sounds
 // are cached as they are used (the game synthesises the ones it lacks). A failure fails the
 // install, so the old worker and its cache stay.
 async function precache() {
   const c = await caches.open(CACHE), page = await fetch(ROOT.href, { cache: 'no-cache' });
   if (!page.ok) throw new Error(`${page.status} ${ROOT.href}`);
-  const files = (await page.clone().text()).match(/(?<=(?:src|href)=")[^"]*assets\/[^"]+/g) ?? [];
+  const files = (await page.clone().text()).match(/(?<=(?:src|href)=")[^"]*(?:assets|fonts)\/[^"]+/g) ?? [];
   await c.addAll(files.map((f) => new URL(f, ROOT).href));
   await c.put(ROOT.href, page);
 }
