@@ -11,9 +11,9 @@ function hash(n: number): number {
 
 const near = (p: Player, x: number, y: number, r: number) => (p.x - x) ** 2 + (p.y - y) ** 2 < r * r;
 
-function freeMateAhead(s: State, t: number, me: Player): Player | null {
+function freeMateAhead(s: State, t: number, me: Player, min: number): Player | null {
   const a = atk(s, t), opp = s.teams[1 - t], off = offsideMen(s, t);
-  let best: Player | null = null, bestAdv = -8 * M;
+  let best: Player | null = null, bestAdv = min * M;
   for (const [i, q] of s.teams[t].entries()) {
     if (q === me || q.off || off & (1 << i)) continue;
     const dx = q.x - me.x, dy = q.y - me.y, d = isqrt(dx * dx + dy * dy);
@@ -70,12 +70,26 @@ function takeRestart(s: State, t: number): number {
   return s.hold[t] < hold ? dir | KICK : 0; // releasing with no direction keeps the facing
 }
 
+/**
+ * How well the computer uses its stick; the simulation is the same at every level. `rest`: lets go of the stick
+ * every third tick on the run, so it starts and turns slowly; `hold`: ticks a shot is held (power); `bend`: uses
+ * aftertouch; `ahead`: passes only to a man at least this far up the pitch.
+ * The server replays prize matches at normal: changing that row needs a new SIM_VERSION.
+ */
+const LEVELS = [
+  { rest: true, hold: 10, bend: false, ahead: -8 }, // easy
+  { rest: false, hold: 13, bend: true, ahead: -8 }, // normal
+  { rest: false, hold: 13, bend: true, ahead: 5 }, // hard
+];
+export const NORMAL = 1;
+
 /** `subs: false` when someone else makes the team's changes (career coach). */
-export function cpuInput(s: State, t: number, subs = true): number {
+export function cpuInput(s: State, t: number, subs = true, level = NORMAL): number {
+  const L = LEVELS[level] ?? LEVELS[NORMAL];
   const sub = subs ? substitution(s, t) : 0;
   if (sub || s.phase !== 'play') return sub;
   if (restartWaits(s) && s.set!.type !== 'penalty') return takeRestart(s, t);
-  if (s.after && s.after.team === t && s.after.ticks > 0 && s.ownerTeam < 0) {
+  if (L.bend && s.after && s.after.team === t && s.after.ticks > 0 && s.ownerTeam < 0) {
     const bend = bendShot(s, t);
     if (bend >= 0) return bend;
   }
@@ -83,6 +97,7 @@ export function cpuInput(s: State, t: number, subs = true): number {
   const held = s.prevInput[t] & KICK;
   // A kick being charged keeps the roll it was started with, or it would turn into another kick.
   const r = hash((s.frame - (held ? s.hold[t] : 0)) * 2 + t) % 1000;
+  const rest = L.rest && s.frame % 3 === 0;
   const gy = a === -1 ? 0 : H; // goal we attack
   const gdx = W / 2 - me.x, gdy = gy - me.y, gd = isqrt(gdx * gdx + gdy * gdy);
 
@@ -99,7 +114,7 @@ export function cpuInput(s: State, t: number, subs = true): number {
     const cross = !shoot && wide > 13 * M && deep < 20 * M;
     const aim = cross ? vecBits(gdx, gdy - a * 9 * M, 0) : vecBits(gdx, gdy, 0);
     // Releasing with no direction keeps the facing chosen on the press tick.
-    if (held) return (shoot && s.hold[t] < 13) || (cross && r < 150 && s.hold[t] < 20) ? aim | KICK : 0;
+    if (held) return (shoot && s.hold[t] < L.hold) || (cross && r < 150 && s.hold[t] < 20) ? aim | KICK : 0;
     if (shoot || (cross && r < 150)) return aim | KICK;
     let close = 0, threat: Player | null = null;
     for (const o of s.teams[1 - t]) {
@@ -108,9 +123,10 @@ export function cpuInput(s: State, t: number, subs = true): number {
       if (!threat && near(o, me.x, me.y, 6 * M)) threat = o;
     }
     if (threat || close > 1 || r < 40) {
-      const q = freeMateAhead(s, t, me);
+      const q = freeMateAhead(s, t, me, L.ahead);
       if (q) return vecBits(q.x - me.x, q.y - me.y, 0) | KICK;
     }
+    if (rest) return 0;
     if (threat) {
       const awayRight = me.x < 8 * M || (me.x < W - 8 * M && me.x > threat.x); // never sidestep over a touchline
       return vecBits((awayRight ? 10 : -10) * M, a * 10 * M, 0);
@@ -119,7 +135,7 @@ export function cpuInput(s: State, t: number, subs = true): number {
   }
 
   if (held || s.ownerTeam === t || s.pk) return 0;
-  let bits = vecBits(b.x + b.vx * 6 - me.x, b.y + b.vy * 6 - me.y, 200);
+  let bits = rest ? 0 : vecBits(b.x + b.vx * 6 - me.x, b.y + b.vy * 6 - me.y, 200);
   const og = ownGoalY(s, t);
   const inOwnBox = Math.abs(b.y - og) < BOX_DEPTH && Math.abs(b.x - W / 2) < BOX_HALF;
   // No slide with another of theirs in the way: taking him down is a foul.

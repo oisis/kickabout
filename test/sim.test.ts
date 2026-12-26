@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { newMatch, step, cmd, W, H, M, CIRCLE_R, PEN_SPOT, BALL_R, LINE_HALF, BOX_HALF, BOX_DEPTH, GOAL_HALF, CROSSBAR, POST_R, KICK, UP, DOWN, LEFT, RIGHT, CMD_PAUSE, CMD_SUB, offsideLine, vecBits, lineOf, stoppage, minute, type State, type Ball, type MatchSetup } from '../src/sim.ts';
-import { cpuInput } from '../src/ai.ts';
+import { cpuInput, NORMAL } from '../src/ai.ts';
 import { TEAMS, teamSetup } from '../src/data.ts';
 import type { MatchRun } from '../src/match.ts';
 
@@ -50,6 +50,35 @@ test('the computer at normal level plays exactly as recorded', () => {
   assert.ok(shootouts > 0, 'no match reached a shoot-out');
   // A server replay relies on this behaviour: a deliberate change of the constant means SIM_VERSION must be raised.
   assert.equal(words.digest('hex'), '310c7242ba575c3bafac7f50f1e34bf79f799df98b9a15051f7e61970701433b');
+});
+
+test('asking for the normal level gives the same words as not asking', () => {
+  const s = newMatch(1, setup());
+  while (s.phase !== 'end') {
+    const inputs = [cpuInput(s, 0), cpuInput(s, 1)];
+    assert.deepEqual([cpuInput(s, 0, true, NORMAL), cpuInput(s, 1, true, NORMAL)], inputs, `frame ${s.frame}`);
+    step(s, inputs);
+  }
+});
+
+test('hard outscores normal and normal outscores easy, whichever side they play', () => {
+  // The same team on both sides; each seed is played twice with the levels swapped.
+  const goals = (better: number, worse: number, seeds: number) => {
+    const sum = [0, 0];
+    for (let seed = 1; seed <= seeds; seed++) for (const side of [0, 1]) {
+      const s = newMatch(seed, setup({ teams: [teamSetup(TEAMS[0]), teamSetup(TEAMS[0])], minutes: 5 }));
+      const level = side ? [worse, better] : [better, worse];
+      for (let i = 0; i < 40_000 && s.phase !== 'end'; i++) step(s, [cpuInput(s, 0, true, level[0]), cpuInput(s, 1, true, level[1])]);
+      assert.equal(s.phase, 'end', `seed ${seed}, levels ${level}: the match never ended`);
+      sum[0] += s.score[side];
+      sum[1] += s.score[1 - side];
+    }
+    return sum;
+  };
+  for (const [better, worse, seeds] of [[2, NORMAL, 8], [NORMAL, 0, 6]]) {
+    const [a, b] = goals(better, worse, seeds);
+    assert.ok(a > b, `level ${better} v ${worse}: ${a}:${b}`);
+  }
 });
 
 test('teams switch ends at half time', () => {
@@ -2180,15 +2209,19 @@ test('a parry never sends the ball off faster than it came, and a shot near a po
   assert.ok(parries > 40 && corners > 5, `${parries} parries, ${corners} corners`);
 });
 
-/** The CPU presses on some frame; what it does with that press `later` ticks on. */
-function charged(s: State, later: number): { kept: number; released: number } {
-  const n = { kept: 0, released: 0 };
+/** The CPU presses on some frame: for how many ticks it keeps that very word, counted over many presses. */
+function charged(s: State, level: number): Record<number, number> {
+  const n: Record<number, number> = {};
   for (let f = 100; f < 2100; f++) {
     Object.assign(s, { frame: f, prevInput: [0, 0], hold: [0, 0] });
-    const press = cpuInput(s, 0);
+    const press = cpuInput(s, 0, true, level);
     if (!(press & KICK)) continue;
-    Object.assign(s, { frame: f + later, prevInput: [press & 31, 0], hold: [later, 0] });
-    n[cpuInput(s, 0) === press ? 'kept' : 'released']++;
+    let ticks = 0;
+    do {
+      ticks++;
+      Object.assign(s, { frame: f + ticks, prevInput: [press & 31, 0], hold: [ticks, 0] });
+    } while (ticks < 60 && cpuInput(s, 0, true, level) === press);
+    n[ticks] = (n[ticks] ?? 0) + 1;
   }
   return n;
 }
@@ -2200,13 +2233,17 @@ test('the computer finishes the kick it started: a long shot stays a shot, a sho
     Object.assign(s.ball, { x, y: out * M });
     return s;
   };
-  for (const later of [1, 8]) {
-    const long = charged(holder(W / 2, 25), later);
-    assert.ok(long.kept > 5 && !long.released, `long shot after ${later}: ${JSON.stringify(long)}`);
+  // Easy, normal, hard. A shot is held longer than the longest pass (9 ticks), an easy one not as long.
+  for (const [level, shot] of [10, 13, 13].entries()) {
+    const long = charged(holder(W / 2, 25), level);
+    assert.deepEqual(Object.keys(long), [`${shot}`], `level ${level}, long shot: ${JSON.stringify(long)}`);
+    assert.ok(long[shot] > 5, `level ${level}: ${long[shot]} long shots`);
+    // On the wing near the goal line with a man on him: mostly a short pass, now and then a charged cross.
+    // The mate is well ahead (hard passes to no other), with two of theirs behind him to keep him onside.
+    const wing = charged(holder(8 * M, 12, [[0, 9, W / 2, 5 * M], [1, 5, 10 * M, 10 * M], [1, 0, W / 2 + 10 * M, M], [1, 2, W - 5 * M, 2 * M]]), level);
+    assert.deepEqual(Object.keys(wing), ['1', '20'], `level ${level}, wing: ${JSON.stringify(wing)}`);
+    assert.ok(wing[1] > 3 * wing[20], `level ${level}: ${JSON.stringify(wing)}`);
   }
-  // On the wing near the goal line with a man on him: mostly a short pass, now and then a charged cross.
-  const wing = charged(holder(8 * M, 12, [[0, 9, W / 2, 12 * M], [1, 5, 10 * M, 10 * M]]), 1);
-  assert.ok(wing.kept > 0 && wing.released > 3 * wing.kept, JSON.stringify(wing));
 });
 
 test('the computer does not slide at the last man\'s chance: a team-mate down or far across does not cover', () => {
