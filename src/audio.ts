@@ -24,8 +24,22 @@ for (const ev of ['pointerdown', 'keydown']) {
   }, { capture: true });
 }
 
+// Silence while the page is in the background (game minimised, phone locked).
+globalThis.document?.addEventListener?.('visibilitychange', () => {
+  if (document.hidden) {
+    // The synth tune runs on a timer and would pile up notes in the suspended context.
+    if (music?.synth) { music.stop(); music = null; }
+    ctx?.suspend().catch(() => {});
+    return;
+  }
+  ctx?.resume().catch(() => {});
+  crowdLevel(crowdWant);
+  menuMusic(wantMusic);
+});
+
+/** The context to play in; null while nothing may start, also when the page is hidden. */
 function ac(): AudioContext | null {
-  if (!unlocked || (!audio.sound && !audio.music)) return null;
+  if (!unlocked || globalThis.document?.hidden || (!audio.sound && !audio.music)) return null;
   if (!ctx) {
     try { ctx = new AudioContext(); } catch { return null; }
     noise = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
