@@ -1,7 +1,7 @@
 // Computer opponent: produces the same input word a human would (controls plus
 // commands), so a remote player can replace it without touching the simulation.
 // Pure: reads state only; randomness comes from a hash of the frame number.
-import { type State, type Player, type Skills, W, H, M, KICK, GOAL_HALF, BOX_DEPTH, BOX_HALF, CMD_SUB, atk, ownGoalY, isqrt, vecBits, minute, cmd, lineOf, restartWaits, restartAim, offsideMen, stoppage, noMoreSubs, subAllowed } from './sim.ts';
+import { type State, type Player, type Skills, W, H, M, KICK, GOAL_HALF, BOX_DEPTH, BOX_HALF, CMD_SUB, atk, ownGoalY, isqrt, vecBits, minute, cmd, lineOf, restartWaits, restartAim, offsideMen, stoppage, noMoreSubs, subAllowed, DOGSO_DEPTH, DOGSO_COVER } from './sim.ts';
 
 function hash(n: number): number {
   n = Math.imul(n ^ (n >>> 16), 0x45d9f3b);
@@ -80,8 +80,9 @@ export function cpuInput(s: State, t: number, subs = true): number {
     if (bend >= 0) return bend;
   }
   const me = s.teams[t][s.controlled[t]], b = s.ball, a = atk(s, t);
-  const r = hash(s.frame * 2 + t) % 1000;
   const held = s.prevInput[t] & KICK;
+  // A kick being charged keeps the roll it was started with, or it would turn into another kick.
+  const r = hash((s.frame - (held ? s.hold[t] : 0)) * 2 + t) % 1000;
   const gy = a === -1 ? 0 : H; // goal we attack
   const gdx = W / 2 - me.x, gdy = gy - me.y, gd = isqrt(gdx * gdx + gdy * gdy);
 
@@ -98,7 +99,7 @@ export function cpuInput(s: State, t: number, subs = true): number {
     const cross = !shoot && wide > 13 * M && deep < 20 * M;
     const aim = cross ? vecBits(gdx, gdy - a * 9 * M, 0) : vecBits(gdx, gdy, 0);
     // Releasing with no direction keeps the facing chosen on the press tick.
-    if (held) return (shoot && s.hold[t] < 13) || (cross && s.hold[t] < 20) ? aim | KICK : 0;
+    if (held) return (shoot && s.hold[t] < 13) || (cross && r < 150 && s.hold[t] < 20) ? aim | KICK : 0;
     if (shoot || (cross && r < 150)) return aim | KICK;
     let close = 0, threat: Player | null = null;
     for (const o of s.teams[1 - t]) {
@@ -124,7 +125,7 @@ export function cpuInput(s: State, t: number, subs = true): number {
   // No slide with another of theirs in the way: taking him down is a foul.
   const inWay = () => s.teams[1 - t].some((o, i) => i !== s.ownerIdx && !o.off && !o.down && near(o, (me.x + b.x) / 2, (me.y + b.y) / 2, 1500));
   // Nor at the last man's chance: bringing him down with nobody behind is a sending-off.
-  const covered = () => s.teams[t].some((q, i) => i > 0 && q !== me && !q.off && (q.y - b.y) * a < 0);
+  const covered = () => Math.abs(b.y - og) >= DOGSO_DEPTH || s.teams[t].some((q, i) => i > 0 && q !== me && !q.off && !q.down && (q.y - b.y) * a < 0 && Math.abs(q.x - b.x) < DOGSO_COVER);
   if (s.ownerTeam === 1 - t && (s.ownerIdx > 0 || s.noHands) && near(me, b.x, b.y, 2250) && r < (inOwnBox ? 6 : 22) && !inWay() && covered()) bits |= KICK;
   return bits;
 }

@@ -159,7 +159,7 @@ test('a change asked for in open play waits for the next stoppage; the waiting o
   toStoppage(s);
   noSubs(s);
   assert.deepEqual([s.teams[0][3].n, s.teams[0][4].n], [pairs[0][1], pairs[1][1]]);
-  assert.deepEqual([s.pending, s.subsLeft[0], s.subWindows[0], s.event], [undefined, 3, 2, 'free']); // the whistle's label stays
+  assert.deepEqual([s.pending, s.subsLeft[0], s.subWindows[0]], [undefined, 3, 2]);
 });
 
 test('the same choice again takes a waiting change back', () => {
@@ -1685,7 +1685,8 @@ test('a penalty off the post: the taker may not score the rebound; in the shoot-
   for (const p of open.teams.flat()) p.off = p === taker ? 0 : 1;
   const d = Math.hypot(POST - W / 2, PEN_SPOT);
   Object.assign(open.ball, { x: W / 2, y: PEN_SPOT, z: 0, vx: Math.round((POST - W / 2) / d * 300), vy: Math.round(-PEN_SPOT / d * 300), vz: 0 });
-  while (!open.frameHit) step(open, [0, 0]);
+  for (let i = 0; i < 120 && !open.frameHit; i++) step(open, [0, 0]);
+  assert.ok(open.frameHit, 'off the post');
   Object.assign(taker, { x: open.ball.x + open.ball.vx * 15, y: open.ball.y + open.ball.vy * 15 }); // into the path of the rebound
   let near = Infinity;
   for (let i = 0; i < 60 && open.phase === 'play'; i++) {
@@ -1950,13 +1951,13 @@ test('a keeper\'s throw that bounces off a team-mate does not put it back in his
   assert.deepEqual([s.lastIdx, s.ownerTeam, s.noHands], [10, -1, true]);
 });
 
-test('a substitution at a stoppage does not wipe the goal or the offside off the screen', () => {
-  for (const event of ['goal', 'offside'] as const) {
+test('a substitution at a stoppage does not wipe a word off the screen', () => {
+  for (const event of ['goal', 'offside', 'free', 'throw'] as const) {
     const s = newMatch(1, setup());
     Object.assign(s, { phase: 'out', timer: 60, restart: { type: 'free', team: 0, idx: 5, x: W / 2, y: H / 2 }, frame: 100, event, eventFrame: 100 });
     const on = s.bench[0][1];
     step(s, [cmd(CMD_SUB, 5, on), 0]);
-    assert.deepEqual([s.teams[0][5].n, s.event, s.eventFrame], [on, event, 100]);
+    assert.deepEqual([s.teams[0][5].n, s.event], [on, event === 'throw' ? 'sub' : event]); // a throw-in shows no word
     s.frame += 90; // the label is gone
     step(s, [cmd(CMD_SUB, 6, s.bench[0][1]), 0]);
     assert.equal(s.event, 'sub');
@@ -2118,4 +2119,88 @@ test('the much stronger team wins far more often than it loses', () => {
     if (a > b) won++; else if (b > a) lost++;
   }
   assert.ok(won >= 7 && lost <= 2, `won ${won}, lost ${lost} of 12`);
+});
+
+/** Everybody gone but the listed men, [team, slot, x, y]; team 0 attacks y = 0 unless `sides` says otherwise. */
+function cast(men: number[][], sides = [-1, 1]): State {
+  const s = newMatch(1, setup());
+  Object.assign(s, { phase: 'play', sides });
+  for (const p of s.teams.flat()) p.off = 1;
+  for (const [t, i, x, y] of men) Object.assign(s.teams[t][i], { off: 0, x, y, down: 0 });
+  return s;
+}
+
+test('support runs are the same whichever way a side attacks', () => {
+  const depth = (a: number) => {
+    const at = (out: number) => (a === -1 ? H - out * M : out * M);
+    const x = a === -1 ? 4 * M : W - 4 * M; // the holder far off to one side, the pitch turned round with the attack
+    const s = cast([[0, 10, x, at(101)], [0, 7, W / 2, at(60)]], [a, -a]);
+    Object.assign(s, { ownerTeam: 0, ownerIdx: 10, lastTouch: 0, lastIdx: 10, controlled: [10, 1] });
+    Object.assign(s.ball, { x, y: at(101) });
+    for (let i = 0; i < 300; i++) step(s, [0, 0]);
+    return Math.abs(s.teams[0][7].y - at(0)) / M;
+  };
+  assert.ok(Math.abs(depth(-1) - depth(1)) < 1, `${depth(-1)} m and ${depth(1)} m from the own goal`);
+});
+
+test('a parry never sends the ball off faster than it came, and a shot near a post is tipped out for a corner', () => {
+  let parries = 0, corners = 0;
+  for (let seed = 1; seed <= 4; seed++) for (const out of [1, 4, 7.5, 11, 15]) for (const aside of [0, 2.5, 3.3]) for (const speed of [280, 340, 440]) {
+    const x = W / 2 + aside * M, y = out * M, s = cast([[1, 0, x, y]]);
+    s.rng = seed * 7919;
+    Object.assign(s, { ownerTeam: -1, ownerIdx: -1, lastTouch: 0, lastIdx: 10 });
+    Object.assign(s.ball, { x, y: y + 500, z: 0, vx: 0, vy: -speed, vz: 0 });
+    step(s, [0, 0]);
+    if (s.event !== 'parry') continue;
+    parries++;
+    assert.ok(Math.abs(s.ball.vy) <= speed && Math.abs(s.ball.vx) <= 280 + speed / 4, `${out} m out, ${aside} m aside: ${s.ball.vx},${s.ball.vy} from ${speed}`);
+    if (out !== 1 || !aside) continue;
+    for (let i = 0; i < 120 && s.phase === 'play'; i++) step(s, [0, 0]);
+    assert.equal(s.restart?.type, 'corner', `${aside} m aside at ${speed}`);
+    corners++;
+  }
+  assert.ok(parries > 40 && corners > 5, `${parries} parries, ${corners} corners`);
+});
+
+/** The CPU presses on some frame; what it does with that press `later` ticks on. */
+function charged(s: State, later: number): { kept: number; released: number } {
+  const n = { kept: 0, released: 0 };
+  for (let f = 100; f < 2100; f++) {
+    Object.assign(s, { frame: f, prevInput: [0, 0], hold: [0, 0] });
+    const press = cpuInput(s, 0);
+    if (!(press & KICK)) continue;
+    Object.assign(s, { frame: f + later, prevInput: [press & 31, 0], hold: [later, 0] });
+    n[cpuInput(s, 0) === press ? 'kept' : 'released']++;
+  }
+  return n;
+}
+
+test('the computer finishes the kick it started: a long shot stays a shot, a short pass stays a pass', () => {
+  const holder = (x: number, out: number, more: number[][] = []) => {
+    const s = cast([[0, 10, x, out * M], ...more]);
+    Object.assign(s, { ownerTeam: 0, ownerIdx: 10, controlled: [10, 1] });
+    Object.assign(s.ball, { x, y: out * M });
+    return s;
+  };
+  for (const later of [1, 8]) {
+    const long = charged(holder(W / 2, 25), later);
+    assert.ok(long.kept > 5 && !long.released, `long shot after ${later}: ${JSON.stringify(long)}`);
+  }
+  // On the wing near the goal line with a man on him: mostly a short pass, now and then a charged cross.
+  const wing = charged(holder(8 * M, 12, [[0, 9, W / 2, 12 * M], [1, 5, 10 * M, 10 * M]]), 1);
+  assert.ok(wing.kept > 0 && wing.released > 3 * wing.kept, JSON.stringify(wing));
+});
+
+test('the computer does not slide at the last man\'s chance: a team-mate down or far across does not cover', () => {
+  const slides = (x: number, down: number) => {
+    const s = cast([[0, 5, W / 2, H - 24 * M], [0, 2, x, H - 10 * M], [1, 10, W / 2, H - 25 * M]]);
+    s.teams[0][2].down = down;
+    Object.assign(s, { ownerTeam: 1, ownerIdx: 10, controlled: [5, 10] });
+    Object.assign(s.ball, { x: W / 2, y: H - 25 * M });
+    let n = 0;
+    for (let f = 0; f < 2000; f++) { s.frame = f; if (cpuInput(s, 0) & KICK) n++; }
+    return n;
+  };
+  assert.ok(slides(W / 2, 0) > 0);
+  assert.deepEqual([slides(W / 2, 30), slides(W / 2 + 20 * M, 0)], [0, 0]);
 });

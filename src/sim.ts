@@ -198,8 +198,9 @@ const GRAVITY = 3, REACH = 520, PASS_MAX_HOLD = 9, STRIKER = 10;
 /** How near a slide must come to take a man down: the man with the ball, any other (less, so chasing stays clean). */
 const HIT_OWNER = 500, HIT_MAN = 400;
 /** An obvious chance (Law 12): this near the goal line, and no covering man nearer it this close across the pitch. */
-const DOGSO_DEPTH = 30 * M, DOGSO_COVER = 15 * M;
-/** Frames an event's label stays on screen (render.ts). */
+export const DOGSO_DEPTH = 30 * M, DOGSO_COVER = 15 * M;
+/** Events that put a word on the screen (render.ts), and for how many frames. */
+export const LABELLED: readonly (EventCode | '')[] = ['goal', 'foul', 'free', 'penalty', 'yellow', 'red', 'offside', 'sub', 'et', 'shootout', 'half', 'end'];
 const EVENT_SHOWN = 90;
 const RESTART_WAIT = 5 * TICK_HZ;
 const LEGAL_WAIT = 3 * TICK_HZ; // longest extra pause for the taker to reach the ball and opponents to walk away
@@ -351,7 +352,7 @@ function substitute(s: State, t: number, a: number, b: number) {
   Object.assign(p, s.squads[t][b], { n: b, yel: 0, down: 0, slide: 0, subbed: true });
   s.bench[t] = s.bench[t].filter((x) => x !== b);
   s.subsLeft[t]--;
-  if (!s.event || s.frame - s.eventFrame >= EVENT_SHOWN) say(s, 'sub'); // a goal, offside or card still on screen stays
+  if (!LABELLED.includes(s.event) || s.frame - s.eventFrame >= EVENT_SHOWN) say(s, 'sub'); // a word still on screen stays
 }
 
 function say(s: State, text: EventCode) {
@@ -519,7 +520,7 @@ function lane(b: Ball, x: number, y: number, cap: number): number {
  * not too far from the ball. He looks again only now and then, and stays unless somewhere is better.
  */
 function openSpot(s: State, t: number, i: number, x: number, y: number): [number, number] {
-  const spots = (s.support ??= Array<number>(22).fill(0)), at = t * 11 + i;
+  const spots = (s.support ??= Array<number>(22).fill(0)), at = t * 11 + i, up = -atk(s, t); // SPOTS are drawn for a side attacking y = 0
   if ((s.frame + i * 5) % SUPPORT_EVERY === 0) {
     opps = mateCount = 0;
     for (const o of s.teams[1 - t]) if (!o.off) { OPP_X[opps] = o.x; OPP_Y[opps] = o.y; opps++; }
@@ -529,7 +530,7 @@ function openSpot(s: State, t: number, i: number, x: number, y: number): [number
     }
     let best = -Infinity, pick = spots[at];
     for (let k = 0; k < SPOTS.length; k++) {
-      const X = clamp(x + SPOTS[k][0], 2 * M, W - 2 * M), Y = clamp(y + SPOTS[k][1], 2 * M, H - 2 * M);
+      const X = clamp(x + SPOTS[k][0], 2 * M, W - 2 * M), Y = clamp(y + up * SPOTS[k][1], 2 * M, H - 2 * M);
       const far = isqrt(dist2(s.ball, X, Y));
       let mates = 8 * M;
       for (let n = 0; n < mateCount; n++) mates = Math.min(mates, Math.abs(MATE_X[n] - X) + Math.abs(MATE_Y[n] - Y));
@@ -542,7 +543,7 @@ function openSpot(s: State, t: number, i: number, x: number, y: number): [number
     }
     spots[at] = pick;
   }
-  return [clamp(x + SPOTS[spots[at]][0], 2 * M, W - 2 * M), clamp(y + SPOTS[spots[at]][1], 2 * M, H - 2 * M)];
+  return [clamp(x + SPOTS[spots[at]][0], 2 * M, W - 2 * M), clamp(y + up * SPOTS[spots[at]][1], 2 * M, H - 2 * M)];
 }
 
 /**
@@ -1393,8 +1394,9 @@ function keeperSave(s: State, t: number) {
   const backPass = s.ownerTeam < 0 && s.lastTouch === t && s.lastIdx !== 0;
   if (k.cool && !backPass) return;
   if (Math.abs(b.y - gy) > BOX_DEPTH || Math.abs(b.x - W / 2) > BOX_HALF) return;
-  const d2 = dist2(k, b.x, b.y);
-  if (d2 > 1500 * 1500 || b.z > CROSSBAR + 200) return;
+  // At full stretch he only turns a shot away; a ball he can take in his hands is nearer.
+  const d2 = dist2(k, b.x, b.y), stretch = d2 > 1500 * 1500, towardGoal = (gy === 0 ? -b.vy : b.vy) > 150;
+  if (d2 > 2300 * 2300 || b.z > CROSSBAR + 200 || (stretch && (!towardGoal || s.lastTouch === t))) return;
   if (s.ownerTeam >= 0 && d2 > 600 * 600) return; // only snatch from a dribbler up close
   if (s.ownerTeam < 0 && s.lastTouch === t && s.noHands) { // Law 12: he takes it down with his feet, facing upfield
     if (b.z > CHEST) return;
@@ -1405,7 +1407,6 @@ function keeperSave(s: State, t: number) {
     return;
   }
   const speed = isqrt(b.vx * b.vx + b.vy * b.vy);
-  const towardGoal = (gy === 0 ? -b.vy : b.vy) > 150;
   // How far from the keeper the ball will fly past (its path, not where it is now): a shot at the
   // body is easy, one into the corner needs a full stretch. Harder shots and weaker keepers save less.
   const reach = speed ? div(Math.abs((k.x - b.x) * b.vy - (k.y - b.y) * b.vx), speed) : isqrt(d2);
@@ -1416,13 +1417,14 @@ function keeperSave(s: State, t: number) {
   if (towardGoal && !backPass && !s.set?.indirect) onTarget(s, 1 - t);
   // He got to it before it crossed the line: the ball stays in play.
   if (gy === 0 ? b.y < KEEPER_LINE : b.y > H - KEEPER_LINE) b.y = gy === 0 ? KEEPER_LINE : H - KEEPER_LINE;
-  if (speed > 270) {
+  if (speed > 270 || stretch) {
     // Parried wide, towards the nearer post and beyond, not back into the middle of the box.
     const wide = b.x >= W / 2 ? 1 : -1, aside = Math.abs(b.x - W / 2), post = Math.max(M, GOAL_HALF + POST_R + BALL_R - aside);
     b.vx = wide * (160 + rnd(s, 120)) + div(b.vx, 4); b.vz = 45;
-    b.vy = atk(s, t) * Math.max(140, div(Math.abs(b.vy) * 3, 10));
-    // A shot near a post is tipped round it for a corner: it reaches the goal line well wide.
-    if (aside > GOAL_HALF / 2) b.vy = -atk(s, t) * div(Math.abs(b.vx) * Math.abs(b.y - gy), 3 * post);
+    // A shot near a post is tipped round it for a corner, reaching the goal line well wide: only when that
+    // takes no more speed than the ball came with.
+    const tip = div(Math.abs(b.vx) * Math.abs(b.y - gy), 3 * post);
+    b.vy = atk(s, t) * (towardGoal && aside > GOAL_HALF / 2 && tip <= speed ? -tip : Math.max(140, div(Math.abs(b.vy) * 3, 10)));
     s.ownerTeam = s.ownerIdx = -1; keeperTouch(s, t); k.cool = 14;
     say(s, 'parry');
     return;

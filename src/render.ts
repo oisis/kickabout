@@ -2,7 +2,7 @@
 // Reads state only; camera smoothing lives here and never feeds back into the sim.
 import {
   type State, type Player, W, H, M, GOAL_HALF, CROSSBAR, BOX_HALF, BOX_DEPTH,
-  AREA_HALF, AREA_DEPTH, CIRCLE_R, PEN_SPOT, LINE_HALF, minute, restartWaits, passTarget,
+  AREA_HALF, AREA_DEPTH, CIRCLE_R, PEN_SPOT, LINE_HALF, minute, restartWaits, passTarget, LABELLED,
 } from './sim.ts';
 import { type Controls, STICK_R, PAUSE_BTN, MIC_BTN, SHOT_BTN, PASS_BTN, inset, place } from './input.ts';
 import type { MatchInfo } from './store.ts';
@@ -558,9 +558,6 @@ function hud(ctx: CanvasRenderingContext2D, s: State, info: MatchInfo, cw: numbe
   eventLabel(ctx, s, cw, ch, left, below);
   if (s.phase === 'half') stats(ctx, s, info, cw, ch);
 }
-
-/** Events worth a word: the others (miss, save, throw, corner, goal kick) are plain to see. */
-const LABELLED = ['foul', 'free', 'penalty', 'yellow', 'red', 'offside', 'sub', 'et', 'shootout', 'half', 'end'];
 
 /** For 1.5 s after an event: one word under the scoreboard, or a big "GOL!" high on the screen. */
 function eventLabel(ctx: CanvasRenderingContext2D, s: State, cw: number, ch: number, left: number, below: number) {

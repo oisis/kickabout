@@ -143,7 +143,8 @@ function liveSquad(app: App, run: MatchRun, t: number) {
   // What this screen shows of the match: online a command takes effect only some frames later.
   const shown = () => JSON.stringify([s.pending?.[t] ?? [], s.bench[t], s.tactic[t], s.subWindows[t], s.teams[t].map((p) => p.off)]);
   const draw = () => {
-    const shape = s.tactics[t][s.tactic[t]], deepest = Math.max(...shape.map((x) => x[1]));
+    if (!s.bench[t].includes(on)) on = -1; // he has come on since he was picked
+    const shape = s.tactics[t][s.tactic[t]], deepest = Math.max(1, ...shape.map((x) => x[1]));
     const pend = s.pending?.[t] ?? [];
     // Across the pitch as in the tactic; our goal at the bottom, the most advanced man at the top.
     const spots: [number, number][] = [];
