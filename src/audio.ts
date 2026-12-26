@@ -135,11 +135,11 @@ export function groan() {
   if (c) noiseBurst(c, 0.15, 400, 0.1, 1.2);
 }
 
-/** Continuous crowd bed; level 0..1 follows how close play is to a goal. */
-export function crowdLevel(level: number) {
+/** Continuous crowd bed; level 0..1 follows how close play is to a goal, null outside a match. */
+export function crowdLevel(level: number | null) {
   const c = audio.sound && ac();
   if (!c) { if (crowd) crowd.gain.gain.value = 0; return; }
-  if (!crowd && (samples.crowd || noise)) {
+  if (!crowd && level !== null && (samples.crowd || noise)) {
     const src = c.createBufferSource(), gain = c.createGain();
     src.buffer = samples.crowd ?? noise; src.loop = true; gain.gain.value = 0;
     if (samples.crowd) src.connect(gain).connect(c.destination);
@@ -147,7 +147,7 @@ export function crowdLevel(level: number) {
     src.start();
     crowd = { gain };
   }
-  if (crowd) crowd.gain.gain.setTargetAtTime((samples.crowd ? 0.25 + level * 0.6 : 0.02 + level * 0.07) * audio.duck, c.currentTime, 0.4);
+  if (crowd) crowd.gain.gain.setTargetAtTime(level === null ? 0 : (samples.crowd ? 0.25 + level * 0.6 : 0.02 + level * 0.07) * audio.duck, c.currentTime, 0.4);
 }
 
 const TUNE = [64, 67, 71, 72, 71, 67, 64, 62, 64, 67, 69, 67, 64, 60, 62, 64];

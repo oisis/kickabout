@@ -111,6 +111,17 @@ Easy, normal and hard, chosen once in Options. Only `src/ai.ts` changes how the 
 - [x] T9.3: One choice in Options. Files: `src/store.ts`, `src/match.ts`, `src/screens.ts`, `src/clubScreens.ts`, `src/lang.ts`, `test/highlights.test.ts`. Done when: the choice is saved, and options from older versions load as normal; tests show that the level reaches the computer only against a human side and that a prize match is at normal whatever the option; translations are complete; a 412 px screenshot of Options is readable. Needs T9.2.
 - [x] T9.4: Documentation. Files: `docs/game.md`, `docs/pl/game.md`. Done when: both say where to set the level and which matches it applies to. Needs T9.3.
 
+## Group 10: Sound (branch: feature/sound, base: 5997c75)
+
+Everything is triggered in `src/match.ts` from the state the game already has: `src/sim.ts`, `src/ai.ts`, `server/` and `SIM_VERSION` do not change, so 3.0.0 and 3.1.0 still play online with the new version. No new text on the match screen, no new option (the existing Sound switch covers all of it), no commentator, no new dependency. New recordings are CC0 only, listed in `public/audio/CREDITS.md`, 150 KB together at most; without a file the game stays silent or uses its present synthetic sound.
+
+- [x] T10.1: The crowd is heard only in a match. Today it goes on in the menu, also with music off. Files: `src/audio.ts`, `src/main.ts`, new `test/audio.test.ts`. Done when: a test shows the crowd at zero before the first match, after leaving one and after full time, and back in the next match.
+- [x] T10.2: No loud hiss on a slow connection. When the match starts before `crowd.ogg` arrives, the synthetic noise stays for good and becomes about 8 dB louder than the recording. Files: `src/audio.ts`, `test/audio.test.ts`. Done when: a test shows the noise replaced by the recording once it arrives, and the noise never at the recording's level.
+- [ ] T10.3: Silence in the background. Sound stops when the game is minimised or the phone is locked, and returns with the game; voice chat is not affected. Files: `src/audio.ts`, `test/audio.test.ts`. Done when: tests pass, and on the emulator the sound stops after Home and returns after coming back.
+- [ ] T10.4: Four new sounds: slide on grass, ball in the net, keeper's catch, and a real groan in place of the slowed-down cheer. Files: `public/audio/`, `src/audio.ts`, `src/match.ts`, `test/audio.test.ts`. Done when: a test shows each sound once per slide, goal, catch and miss, none of them in a paused match; the user has listened to them. Candidates (CC0 checked on each page, freesound.org/s/<number>): net 813410, groan 619007, slide 530467, catch 514989 or 425254.
+- [ ] T10.5: Chants now and then: quietly, with the ball in midfield, at least 40 s apart, never over a goal or a whistle. No recognisable song and no name of a real club. Files: `public/audio/`, `src/audio.ts`, `src/match.ts`, `test/audio.test.ts`. Done when: a test checks the gaps and the conditions; the user has listened to it. Chosen after a check of the recordings: 424793, rhythmic clapping without words (588617: words not verifiable, 733614: a song about a real player).
+- [ ] T10.6: Credits and documentation. Files: `public/audio/CREDITS.md`, `docs/game.md`, `docs/pl/game.md`. Done when: every file in `public/audio/` has its source, author and licence, and both languages describe the sounds. Needs T10.4 and T10.5.
+
 ## Decisions
 
 | Question | Default in this plan |

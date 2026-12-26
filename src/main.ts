@@ -47,7 +47,7 @@ export class App {
     this.run?.spec.net?.close(); // leaving a finished online match must free the opponent too
     this.run = null;
     this.viewer = null;
-    crowdLevel(0);
+    crowdLevel(null);
     menuMusic(true);
     screens.mainMenu(this);
   }
@@ -108,13 +108,13 @@ export class App {
     if (s.phase === 'end' && !this.ended) {
       this.ended = true;
       if (options().autoSaveHighlights && run.highlights.length && !run.spec.watch) addHighlights(run.highlights);
-      crowdLevel(0);
       setTimeout(() => this.run === run && screens.fullTime(this, run, () => (this.onEnd ? this.onEnd(s, run) : this.menu())), 1500);
     }
     if (net && net.status === 'closed' && !this.ended) {
       this.ended = true;
       setTimeout(() => this.run === run && screens.message(net.message || t('Rozłączono'), () => this.menu()), 1500);
     }
+    if (this.ended) crowdLevel(null); // every tick: a finished online match may still be stepping
   }
 
   private viewerAcc = 0;
