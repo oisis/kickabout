@@ -97,7 +97,8 @@ export class MatchRun {
   }
 
   private advance(inputs: number[]) {
-    const s = this.s, before = { speed: isqrt(s.ball.vx ** 2 + s.ball.vy ** 2), owner: s.ownerTeam, idx: s.ownerIdx };
+    const s = this.s, before = { speed: isqrt(s.ball.vx ** 2 + s.ball.vy ** 2), owner: s.ownerTeam, idx: s.ownerIdx,
+      fouls: s.stats.fouls[0] + s.stats.fouls[1], sliding: !!s.adv || s.teams.some((men) => men.some((p) => p.slide > 0)) };
     if (s.frame % SNAP_EVERY === 0) {
       this.snaps.push(structuredClone(s));
       if (this.snaps.length > KEEP_SNAPS) this.snaps.shift();
@@ -143,13 +144,15 @@ export class MatchRun {
     }
   }
 
-  private sounds(before: { speed: number; owner: number; idx: number }) {
+  private sounds(before: { speed: number; owner: number; idx: number; fouls: number; sliding: boolean }) {
     const s = this.s, b = s.ball, speed = isqrt(b.vx ** 2 + b.vy ** 2);
     if (s.ownerTeam < 0 && speed > before.speed + 80) sfx.kick(Math.min(1, speed / 500));
     if (this.wasPhase === 'kickoff' && s.phase === 'play') sfx.whistle(1);
     this.wasPhase = s.phase;
     // 18 is a slide's first tick: the next one played counts it down, a paused or stopped match keeps it.
-    if (!s.paused && s.phase === 'play' && s.teams.some((men) => men.some((p) => p.slide === 18))) sfx.slide();
+    // A slide that fouls at once is already over, and only slides foul: a foul with no slide (or advantage) before it is one.
+    const cut = !before.sliding && s.stats.fouls[0] + s.stats.fouls[1] > before.fouls;
+    if (cut || (!s.paused && s.phase === 'play' && s.teams.some((men) => men.some((p) => p.slide === 18)))) sfx.slide();
     // Into the keeper's hands: not at his feet, not a restart, not when he already had it.
     if (s.ownerIdx === 0 && !s.noHands && !stoppage(s) && (before.idx !== 0 || before.owner !== s.ownerTeam)) sfx.keeperCatch();
     if (s.frameHit === s.frame) sfx.post(Math.min(1, speed / 300));
