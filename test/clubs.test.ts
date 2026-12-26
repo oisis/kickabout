@@ -148,7 +148,10 @@ test('a match against the computer pays only after the server replays it', async
   while (s2.phase !== 'end') { const w = cpuInput(s2, 0); w2.push(w); step(s2, [w, s2.paused ? 0 : cpuInput(s2, 1)]); }
   let turns = 0;
   const other = setInterval(() => turns++, 1);
-  const done = await ala.call(`/me/matches/${m2.id}`, { inputs: rle(w2), sim: SIM_VERSION });
+  const send = () => ala.call(`/me/matches/${m2.id}`, { inputs: rle(w2), sim: SIM_VERSION });
+  const both = await Promise.all([send(), send()]);
+  const done = both.find((x) => x.status === 200) ?? both[0];
+  assert.equal(both.find((x) => x !== done)!.data.error, 'busy', 'one replay at a time for one account');
   clearInterval(other);
   assert.ok(turns > 20, `online matches go on while the server replays one: ${turns}`);
   assert.equal(done.status, 200, JSON.stringify(done.data));

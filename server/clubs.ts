@@ -28,6 +28,18 @@ type Row = { id: string; owner_id: number | null; team: string; custom: number; 
 type Club = { id: string; team: TeamDef; owner: number | null; custom: boolean };
 type Offer = { id: number; from_id: number; to_id: number; club_id: string; kind: 'player' | 'swap' | 'club'; give: string; take: string; price: number; status: string; created: number };
 
+/** The player's input words sent as run-length pairs [word, frames], checked and packed: word, frames, word, frames... */
+function unpack(inputs: unknown, limit: number): Int32Array {
+  const runs = Array.isArray(inputs) ? inputs : [], out = new Int32Array(2 * runs.length);
+  let frames = 0;
+  runs.forEach((run, k) => {
+    const [w, n] = Array.isArray(run) ? run : [0, 0];
+    if (!Number.isInteger(w) || !Number.isInteger(n) || n < 1 || (frames += n) > limit) fail('inputs');
+    out[2 * k] = w; out[2 * k + 1] = n;
+  });
+  return out;
+}
+
 export function clubs(db: DatabaseSync, now = () => Date.now()) {
   try { db.exec(`ALTER TABLE users ADD COLUMN coins INTEGER NOT NULL DEFAULT ${E.START_COINS}`); } catch { /* already there */ }
   db.exec(`
@@ -37,6 +49,8 @@ export function clubs(db: DatabaseSync, now = () => Date.now()) {
     CREATE TABLE IF NOT EXISTS offers (id INTEGER PRIMARY KEY, from_id INTEGER NOT NULL REFERENCES users ON DELETE CASCADE, to_id INTEGER NOT NULL REFERENCES users ON DELETE CASCADE, club_id TEXT NOT NULL, kind TEXT NOT NULL, give TEXT NOT NULL DEFAULT '', take TEXT NOT NULL DEFAULT '', price INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'open', created INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS sponsors (id INTEGER PRIMARY KEY, club_id TEXT NOT NULL, user_id INTEGER NOT NULL REFERENCES users ON DELETE CASCADE, amount INTEGER NOT NULL, created INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS cpu_matches (id TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users ON DELETE CASCADE, seed INTEGER NOT NULL, setup TEXT NOT NULL, own REAL NOT NULL, opp REAL NOT NULL, created INTEGER NOT NULL, done INTEGER NOT NULL DEFAULT 0);`);
+
+  const replaying = new Set<number>(); // users whose prize match is being replayed now
 
   function tx<T>(fn: () => T): T {
     db.exec('BEGIN IMMEDIATE');
@@ -319,28 +333,30 @@ export function clubs(db: DatabaseSync, now = () => Date.now()) {
         db.prepare('INSERT INTO cpu_matches (id, user_id, seed, setup, own, opp, created) VALUES (?, ?, ?, ?, ?, ?, ?)').run(id, u, seed, JSON.stringify(setup), E.teamRating(own.team), E.teamRating(opp!.team), now());
         send(200, { id, seed, ...setup, reward: { win: E.matchReward(E.teamRating(own.team), E.teamRating(opp!.team), 1, 0, false), draw: E.matchReward(E.teamRating(own.team), E.teamRating(opp!.team), 0, 0, false) } });
       } else if ((m = path.match(/^\/me\/matches\/([0-9a-f]{16})$/)) && method === 'POST') {
-        const u = need(), b = await c.body(2_000_000);
-        if (b.sim !== SIM_VERSION) fail('update'); // checked again (a deployment may fall mid-match), before the match is used up
-        const r = db.prepare('SELECT * FROM cpu_matches WHERE id = ? AND user_id = ? AND done = 0 AND created > ?').get(m[1], u, now() - 6 * 3600_000) as { seed: number; setup: string; own: number; opp: number } | undefined ?? fail('match');
-        db.prepare('UPDATE cpu_matches SET done = 1 WHERE id = ?').run(m[1]); // one attempt per match
-        const setup = JSON.parse(r.setup), s = newMatch(r.seed, cpuSetup(setup));
-        // inputs: run-length pairs [word, frames] of the player's (home) input words.
-        const runs = Array.isArray(b.inputs) ? b.inputs : [];
-        const limit = setup.minutes * 60 * 60 * 3; // generous: pauses and stoppage
-        let frames = 0, steps = 0;
-        for (const run of runs) {
-          const [w, n] = Array.isArray(run) ? run : [0, 0];
-          if (!Number.isInteger(w) || !Number.isInteger(n) || n < 1 || (frames += n) > limit) fail('inputs');
-          for (let i = 0; i < n && s.phase !== 'end'; i++) {
-            step(s, [w & 0xffffff, s.paused ? 0 : cpuInput(s, 1)]);
-            if (++steps % 250 === 0) await setImmediate(); // online matches run in this process too: a replay must not hold them up
+        const u = need();
+        if (replaying.has(u)) fail('busy'); // one at a time; the match is not used up
+        replaying.add(u);
+        try {
+          const b = await c.body(500_000); // a 20-minute match is some 40 KB
+          if (b.sim !== SIM_VERSION) fail('update'); // checked again (a deployment may fall mid-match), before the match is used up
+          const r = db.prepare('SELECT * FROM cpu_matches WHERE id = ? AND user_id = ? AND done = 0 AND created > ?').get(m[1], u, now() - 6 * 3600_000) as { seed: number; setup: string; own: number; opp: number } | undefined ?? fail('match');
+          db.prepare('UPDATE cpu_matches SET done = 1 WHERE id = ?').run(m[1]); // one attempt per match
+          const setup = JSON.parse(r.setup), s = newMatch(r.seed, cpuSetup(setup));
+          const words = unpack(b.inputs, setup.minutes * 60 * 60 * 3); // generous: pauses and stoppage
+          b.inputs = null; // many replays may run side by side: none keeps its request in memory
+          let steps = 0;
+          for (let k = 0; k < words.length; k += 2) {
+            for (let i = 0; i < words[k + 1] && s.phase !== 'end'; i++) {
+              step(s, [words[k] & 0xffffff, s.paused ? 0 : cpuInput(s, 1)]);
+              if (++steps % 250 === 0) await setImmediate(); // online matches run in this process too: a replay must not hold them up
+            }
+            if (s.phase === 'end') break;
           }
-          if (s.phase === 'end') break;
-        }
-        if (s.phase !== 'end') fail('incomplete');
-        const [gf, ga] = s.score;
-        const paid = reward(u, 'cpu', r.own, r.opp, gf, ga, `${setup.home.short} ${gf}:${ga} ${setup.away.short}`);
-        send(200, { score: s.score, reward: paid, coins: coins(u) });
+          if (s.phase !== 'end') fail('incomplete');
+          const [gf, ga] = s.score;
+          const paid = reward(u, 'cpu', r.own, r.opp, gf, ga, `${setup.home.short} ${gf}:${ga} ${setup.away.short}`);
+          send(200, { score: s.score, reward: paid, coins: coins(u) });
+        } finally { replaying.delete(u); }
       } else return false;
     } catch (e) {
       if (!(e instanceof Fail)) throw e;
