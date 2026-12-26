@@ -623,6 +623,19 @@ test("clapping only in open play with the ball in the middle third, never in a s
     assert.deepEqual(clapsWith({ phase }), [0, 1], phase);
 });
 
+test("a clap that is due waits until two seconds after a stoppage", async () => {
+  const { run, tick } = await computerMatch(34);
+  while (tick() && !stoppage(run.s));
+  (run as any).clapIn = 0;
+  let open = 0;
+  for (let i = 0; i < 1200; i++) {
+    const clapped = count(tick(), "clap");
+    open = stoppage(run.s) ? 0 : open + 1;
+    if (clapped) return assert.ok(open >= 120, `after ${open} ticks`);
+  }
+  assert.fail("no clap");
+});
+
 for (const [first, what] of [["slide", "a man starts a slide"], ["keeperCatch", "a keeper catches"]]) {
   test(`nothing repeats in a paused match, paused as ${what}`, async () => {
     const { run, tick } = await computerMatch(34);

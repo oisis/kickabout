@@ -167,7 +167,7 @@ export class MatchRun {
       else if (e === 'parry' || e === 'save' || e === 'miss') sfx.groan();
     }
     // Now and then, with the ball in the middle third. Sound only: Math.random leaves the simulation alone.
-    if (s.paused || stoppage(s) || s.period === 4) sfx.stopClap();
+    if (s.paused || stoppage(s) || s.period === 4) { sfx.stopClap(); this.clapIn = Math.max(this.clapIn, 2 * TICK_HZ); } // not over the whistle that restarts play
     else if (--this.clapIn <= 0 && Math.abs(b.y - H / 2) <= H / 6) {
       sfx.clap();
       this.clapIn = (40 + Math.random() * 40) * TICK_HZ;
