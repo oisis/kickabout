@@ -95,6 +95,22 @@ Follows the approved mock-ups. Works from 360 x 640, in portrait and landscape, 
 
 - [x] T8.1: Documentation: the new rules and new screenshots. Files: `README.md`, `docs/*.md`, `docs/pl/*.md`, `docs/screenshots/`. Done when: every statement matches the code, in both languages.
 
+## Group 9: Computer levels (branch: feature/difficulty-levels, base: 359df04)
+
+Easy, normal and hard, chosen once in Options. Only `src/ai.ts` changes how the computer plays: normal stays exactly as in 3.0.0, `src/sim.ts` and `SIM_VERSION` do not change, so 3.0.0 still plays online with the new version. Prize matches, online play and computer v computer stay at normal. Nothing new on the match screen.
+
+| Parameter | Easy | Normal | Hard | Meaning |
+|---|---|---|---|---|
+| `rest` | yes | no | no | lets go of the stick every third frame while running: slower to start and turn |
+| `hold` | 10 | 13 | 13 | frames a shot is charged (never below 9, or it becomes a pass) |
+| `bend` | no | yes | yes | curls its own shots |
+| `ahead` | -8 m | -8 m | 5 m | passes only to a team-mate at least this far in front |
+
+- [x] T9.1: Fixed record of the computer at normal. Files: `test/sim.test.ts`. Done when: a hash of every `cpuInput` word over a few fixed-seed matches (several pitches, extra time, penalties), taken from the unchanged `src/ai.ts`, passes, and fails if any normal parameter is altered.
+- [ ] T9.2: Levels in the computer player. Files: `src/ai.ts`, `test/sim.test.ts`. Done when: the T9.1 hash is unchanged; over fixed seeds with sides swapped hard outscores normal and normal outscores easy; every match ends; a kick once started stays the same kick on all three levels. Needs T9.1.
+- [ ] T9.3: One choice in Options. Files: `src/store.ts`, `src/match.ts`, `src/screens.ts`, `src/clubScreens.ts`, `src/lang.ts`, `test/highlights.test.ts`. Done when: the choice is saved, and options from older versions load as normal; tests show that the level reaches the computer only against a human side and that a prize match is at normal whatever the option; translations are complete; a 412 px screenshot of Options is readable. Needs T9.2.
+- [ ] T9.4: Documentation. Files: `docs/game.md`, `docs/pl/game.md`. Done when: both say where to set the level and which matches it applies to. Needs T9.3.
+
 ## Decisions
 
 | Question | Default in this plan |

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { newMatch, step, cmd, W, H, M, CIRCLE_R, PEN_SPOT, BALL_R, LINE_HALF, BOX_HALF, BOX_DEPTH, GOAL_HALF, CROSSBAR, POST_R, KICK, UP, DOWN, LEFT, RIGHT, CMD_PAUSE, CMD_SUB, offsideLine, vecBits, lineOf, stoppage, minute, type State, type Ball, type MatchSetup } from '../src/sim.ts';
 import { cpuInput } from '../src/ai.ts';
 import { TEAMS, teamSetup } from '../src/data.ts';
@@ -32,6 +33,23 @@ test('CPU vs CPU reaches full time on every pitch with integer-only state', (t) 
     for (const t of [0, 1]) assert.ok(s.stats.onTarget[t] <= s.stats.shots[t], `on target ${s.stats.onTarget} > shots ${s.stats.shots}`);
     t.diagnostic(`pitch ${pitch}: ${s.score.join(':')} shots ${s.stats.shots} fouls ${s.stats.fouls} cards ${s.stats.yellow}/${s.stats.red} subs left ${s.subsLeft}`);
   }
+});
+
+test('the computer at normal level plays exactly as recorded', () => {
+  const words = createHash('sha256');
+  let shootouts = 0;
+  for (let pitch = 0; pitch < 7; pitch++) {
+    const s = newMatch(1 + pitch, setup({ teams: [teamSetup(TEAMS[2 * pitch]), teamSetup(TEAMS[2 * pitch + 1])], minutes: 5, extraTime: true, penalties: true, pitch }));
+    while (s.phase !== 'end') {
+      const inputs = [cpuInput(s, 0), cpuInput(s, 1)];
+      words.update(`${inputs};`);
+      step(s, inputs);
+    }
+    if (s.so) shootouts++;
+  }
+  assert.ok(shootouts > 0, 'no match reached a shoot-out');
+  // A server replay relies on this behaviour: a deliberate change of the constant means SIM_VERSION must be raised.
+  assert.equal(words.digest('hex'), '310c7242ba575c3bafac7f50f1e34bf79f799df98b9a15051f7e61970701433b');
 });
 
 test('teams switch ends at half time', () => {
