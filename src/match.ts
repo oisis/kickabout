@@ -42,6 +42,7 @@ export class MatchRun {
   private pendingGoal = -1;
   private lastEvent = 0;
   private wasPhase = '';
+  private clapIn = 20 * TICK_HZ; // ticks of open play before the crowd may clap again
 
   spec: MatchSpec;
   private controls: Controls;
@@ -160,6 +161,12 @@ export class MatchRun {
       else if (e === 'end') sfx.whistle(3);
       else if (e === 'foul' || e === 'yellow' || e === 'red' || e === 'penalty' || e === 'free' || e === 'offside') sfx.whistle(1);
       else if (e === 'parry' || e === 'save' || e === 'miss') sfx.groan();
+    }
+    // Now and then, with the ball in the middle third. Sound only: Math.random leaves the simulation alone.
+    if (s.paused || stoppage(s) || s.period === 4) sfx.stopClap();
+    else if (--this.clapIn <= 0 && Math.abs(b.y - H / 2) <= H / 6) {
+      sfx.clap();
+      this.clapIn = (40 + Math.random() * 40) * TICK_HZ;
     }
     if (s.frame % 15 === 0) sfx.crowdLevel(s.phase === 'play' ? Math.max(0, 1 - Math.min(b.y, H - b.y) / (35 * 1024)) : 0.2);
   }

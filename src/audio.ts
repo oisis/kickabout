@@ -10,7 +10,7 @@ let music: { stop: () => void; synth: boolean } | null = null;
 export const audio = { sound: true, music: true, duck: 1 }; // duck < 1: the crowd is quieter during a voice chat
 
 const FILES = { kick: 'kick.ogg', kick2: 'kick2.ogg', whistle: 'whistle.ogg', goal: 'goal.ogg', crowd: 'crowd.ogg', menu: 'menu.ogg',
-  slide: 'slide.ogg', net: 'net.ogg', catch: 'catch.ogg', groan: 'groan.ogg' };
+  slide: 'slide.ogg', net: 'net.ogg', catch: 'catch.ogg', groan: 'groan.ogg', clap: 'clap.ogg' };
 type Sample = keyof typeof FILES;
 const samples: Partial<Record<Sample, AudioBuffer>> = {};
 
@@ -66,15 +66,15 @@ function load(c: AudioContext) {
   }
 }
 
-/** Play a sample once; returns false when it is not loaded (caller falls back to synthesis). */
-function play(name: Sample, volume = 1, rate = 1, at = 0): boolean {
+/** Play a sample once; returns null when it is not loaded (caller falls back to synthesis). */
+function play(name: Sample, volume = 1, rate = 1, at = 0) {
   const c = audio.sound && ac(), buf = samples[name];
-  if (!c || !buf) return false;
+  if (!c || !buf) return null;
   const src = c.createBufferSource(), g = c.createGain();
   src.buffer = buf; src.playbackRate.value = rate; g.gain.value = volume;
   src.connect(g).connect(c.destination);
   src.start(c.currentTime + at);
-  return true;
+  return { src, gain: g };
 }
 
 function env(c: AudioContext, g: GainNode, peak: number, attack: number, decay: number, at = c.currentTime) {
@@ -158,9 +158,21 @@ export function groan() {
   if (c) noiseBurst(c, 0.15, 400, 0.1, 1.2);
 }
 
+let clapping: ReturnType<typeof play> = null;
+/** The crowd claps in rhythm over the bed. */
+export function clap() { clapping = play('clap', 0.3 * audio.duck); }
+/** Fade the clapping out quickly: it does not go on over a goal, a whistle or the end of a match. */
+export function stopClap() {
+  if (!clapping) return;
+  clapping.gain.gain.setTargetAtTime(0, ctx!.currentTime, 0.05);
+  clapping.src.stop(ctx!.currentTime + 0.2);
+  clapping = null;
+}
+
 /** Continuous crowd bed; level 0..1 follows how close play is to a goal, null outside a match. */
 export function crowdLevel(level: number | null) {
   crowdWant = level;
+  if (level === null) stopClap();
   const c = audio.sound && ac();
   if (!c) { if (crowd) crowd.gain.gain.value = 0; return; }
   if (!crowd && level !== null && (samples.crowd || noise)) {
