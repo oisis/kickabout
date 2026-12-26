@@ -4,7 +4,8 @@
 // gesture, as browsers require.
 let ctx: AudioContext | null = null;
 let noise: AudioBuffer | null = null;
-let crowd: { gain: GainNode } | null = null;
+let crowd: { src: AudioBufferSourceNode; gain: GainNode } | null = null;
+let crowdWant: number | null = null; // the last level asked for
 let music: { stop: () => void; synth: boolean } | null = null;
 export const audio = { sound: true, music: true, duck: 1 }; // duck < 1: the crowd is quieter during a voice chat
 
@@ -42,6 +43,8 @@ function load(c: AudioContext) {
       .then((b) => c.decodeAudioData(b))
       .then((buf) => {
         samples[name] = buf;
+        // A bed started before the recording arrived plays noise: replace it.
+        if (name === 'crowd' && crowd) { crowd.src.stop(); crowd = null; crowdLevel(crowdWant); }
         if (name === 'menu' && wantMusic && music?.synth) { music.stop(); music = null; menuMusic(true); }
       })
       .catch(() => { /* keep the synthesised fallback */ });
@@ -137,6 +140,7 @@ export function groan() {
 
 /** Continuous crowd bed; level 0..1 follows how close play is to a goal, null outside a match. */
 export function crowdLevel(level: number | null) {
+  crowdWant = level;
   const c = audio.sound && ac();
   if (!c) { if (crowd) crowd.gain.gain.value = 0; return; }
   if (!crowd && level !== null && (samples.crowd || noise)) {
@@ -145,7 +149,7 @@ export function crowdLevel(level: number | null) {
     if (samples.crowd) src.connect(gain).connect(c.destination);
     else { const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 700; src.connect(f).connect(gain).connect(c.destination); }
     src.start();
-    crowd = { gain };
+    crowd = { src, gain };
   }
   if (crowd) crowd.gain.gain.setTargetAtTime(level === null ? 0 : (samples.crowd ? 0.25 + level * 0.6 : 0.02 + level * 0.07) * audio.duck, c.currentTime, 0.4);
 }
