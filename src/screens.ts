@@ -80,6 +80,7 @@ export function optionsScreen(app: App) {
   const set = <K extends keyof Options>(k: K) => (v: Options[K]) => { o[k] = v; saveOptions(o); app.applyOptions(); };
   show(
     title(tr('Opcje')),
+    select(tr('Poziom komputera'), o.level, [[0, tr('Łatwy')], [1, tr('Normalny')], [2, tr('Trudny')]], set('level')),
     select(tr('Długość meczu'), o.minutes, minuteOptions(), set('minutes')),
     toggle(tr('Dogrywka przy remisie'), o.extraTime, set('extraTime')),
     toggle(tr('Rzuty karne przy remisie'), o.penalties, set('penalties')),

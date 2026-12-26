@@ -4,7 +4,7 @@
 import { newMatch, step, minute, TICK_HZ, CMD_PAUSE, HASH_EVERY, SIM_VERSION, cmd, isqrt, H, type State, type MatchSetup } from './sim.ts';
 import { type TeamDef, kitsFor, keepersFor, teamSetup } from './data.ts';
 import { type Options, customTactics } from './store.ts';
-import { cpuInput } from './ai.ts';
+import { cpuInput, NORMAL } from './ai.ts';
 import type { Controls } from './input.ts';
 import type { Net } from './net.ts';
 import type { Highlight, MatchInfo } from './store.ts';
@@ -20,6 +20,7 @@ export interface MatchSpec {
   seed: number;
   humans: number[]; // per team: 0 computer, 1 player one, 2 player two
   manage?: number[]; // teams whose tactics and substitutions the user controls without playing (career coach)
+  level?: number; // how well the computer plays against a human side (see ai.ts)
   net?: Net;
   autoReplay: boolean;
   /** Keep every input word of the home side (a prize match the server replays to verify). */
@@ -74,7 +75,7 @@ export class MatchRun {
       const inputs = [0, 1].map((t) => {
         const h = this.spec.humans[t];
         // A paused game still needs the unpause command from the CPU side's queue.
-        return (h ? this.controls.bits(h - 1) : this.s.paused ? 0 : cpuInput(this.s, t, !this.spec.manage?.includes(t))) | this.take(t);
+        return (h ? this.controls.bits(h - 1) : this.s.paused ? 0 : cpuInput(this.s, t, !this.spec.manage?.includes(t), this.spec.humans[1 - t] ? this.spec.level : NORMAL)) | this.take(t);
       });
       this.advance(inputs);
       if (this.replay) break;
@@ -180,6 +181,7 @@ export function makeSpec(home: Side, away: Side, o: Options, rules: Rules = {}, 
     seed,
     humans: sides.map((x) => x.human),
     autoReplay: o.autoReplay,
+    level: o.level,
     setup: {
       teams: sides.map((x) => teamSetup(x.team, { tactic: x.tactic, lineup: x.lineup, custom })),
       minutes: rules.minutes ?? o.minutes,

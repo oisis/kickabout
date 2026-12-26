@@ -3,6 +3,7 @@
 // a club and prize matches against the computer that the server verifies.
 import { POS, LEAGUE_COUNTRIES, leagueLabel, teamSetup, type TeamDef, type PlayerDef } from './data.ts';
 import { makeSpec } from './match.ts';
+import { NORMAL } from './ai.ts';
 import { SIM_VERSION } from './sim.ts';
 import { options, minuteOptions } from './store.ts';
 import { api, setToken, rle } from './api.ts';
@@ -230,7 +231,7 @@ function prizeMatch(app: App, d: MyClub, opponent?: string) {
       if (r.status !== 200) return fail(r);
       const m = r.data;
       toast(tr('Nagroda: wygrana {0}, remis {1}', coins(m.reward.win), coins(m.reward.draw)));
-      const spec = makeSpec({ team: m.home, human: 1 }, { team: m.away, human: 0 }, { ...options(), pitch: m.pitch, autoReplay: false }, { minutes: m.minutes, extraTime: false, penalties: false }, m.seed);
+      const spec = makeSpec({ team: m.home, human: 1 }, { team: m.away, human: 0 }, { ...options(), pitch: m.pitch, autoReplay: false, level: NORMAL }, { minutes: m.minutes, extraTime: false, penalties: false }, m.seed);
       spec.setup = { teams: [teamSetup(m.home), teamSetup(m.away)], minutes: m.minutes, extraTime: false, penalties: false, pitch: m.pitch }; // what the server replays
       spec.record = true;
       app.startMatch(spec, async (_s, run) => {
