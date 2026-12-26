@@ -93,7 +93,7 @@ Follows the approved mock-ups. Works from 360 x 640, in portrait and landscape, 
 
 ## Group 8: Release documents (branch: feature/match-engine-3)
 
-- [ ] T8.1: Documentation: the new rules and new screenshots. Files: `README.md`, `docs/*.md`, `docs/pl/*.md`, `docs/screenshots/`. Done when: every statement matches the code, in both languages.
+- [x] T8.1: Documentation: the new rules and new screenshots. Files: `README.md`, `docs/*.md`, `docs/pl/*.md`, `docs/screenshots/`. Done when: every statement matches the code, in both languages.
 
 ## Decisions
 

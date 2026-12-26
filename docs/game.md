@@ -31,6 +31,8 @@ The game works in portrait and landscape.
 
 Team-mates you do not control move by themselves: they keep the shape of your tactic, follow the play and stay onside. A computer team plays by the same rules and with the same controls as you, and makes its own substitutions.
 
+In both teams the defensive line follows the ball up and down the pitch, and near the goal defenders mark one attacker each, on the goal side. One player goes for the ball and a second covers him; when a team has the ball, the others look for room to receive a pass.
+
 ## Match rules
 
 ### Restarts

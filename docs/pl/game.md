@@ -31,6 +31,8 @@ Gra działa w pionie i w poziomie.
 
 Koledzy, którymi nie sterujesz, poruszają się sami: trzymają ustawienie z Twojej taktyki, idą za grą i pilnują spalonego. Drużynę komputera obowiązują te same zasady i to samo sterowanie co Ciebie, a zmiany robi sama.
 
+W obu drużynach linia obrony przesuwa się za piłką w górę i w dół boiska, a blisko bramki obrońcy kryją po jednym napastniku, od strony bramki. Jeden zawodnik atakuje piłkę, a drugi go asekuruje; gdy drużyna ma piłkę, pozostali szukają miejsca, żeby dostać podanie.
+
 ## Zasady meczu
 
 ### Wznowienia gry
