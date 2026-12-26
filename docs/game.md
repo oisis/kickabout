@@ -97,6 +97,8 @@ A fast ball is hard to stop dead: the better a player's control, the closer it s
 - [Online play](online.md) against a random opponent or a friend.
 - [Online club](club.md): your own team on the server. It needs an account.
 
+You set the computer level (easy, normal or hard) under Options. On easy it starts and turns more slowly and shoots with less power and no curl; on hard it passes only forward and so attacks faster. The level applies to matches you play against the computer: friendlies, competitions and your career as a player-manager. Prize matches, online play, a career as a manager and computer against computer are always at normal.
+
 ## Teams
 
 - Eight countries (England, Spain, Germany, Italy, France, the Netherlands, Portugal and Poland) have 4 divisions of 12 clubs each, 384 clubs in all.

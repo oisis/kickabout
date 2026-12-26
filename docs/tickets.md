@@ -109,7 +109,7 @@ Easy, normal and hard, chosen once in Options. Only `src/ai.ts` changes how the 
 - [x] T9.1: Fixed record of the computer at normal. Files: `test/sim.test.ts`. Done when: a hash of every `cpuInput` word over a few fixed-seed matches (several pitches, extra time, penalties), taken from the unchanged `src/ai.ts`, passes, and fails if any normal parameter is altered.
 - [x] T9.2: Levels in the computer player. Files: `src/ai.ts`, `test/sim.test.ts`. Done when: the T9.1 hash is unchanged; over fixed seeds with sides swapped hard outscores normal and normal outscores easy; every match ends; a kick once started stays the same kick on all three levels. Needs T9.1.
 - [x] T9.3: One choice in Options. Files: `src/store.ts`, `src/match.ts`, `src/screens.ts`, `src/clubScreens.ts`, `src/lang.ts`, `test/highlights.test.ts`. Done when: the choice is saved, and options from older versions load as normal; tests show that the level reaches the computer only against a human side and that a prize match is at normal whatever the option; translations are complete; a 412 px screenshot of Options is readable. Needs T9.2.
-- [ ] T9.4: Documentation. Files: `docs/game.md`, `docs/pl/game.md`. Done when: both say where to set the level and which matches it applies to. Needs T9.3.
+- [x] T9.4: Documentation. Files: `docs/game.md`, `docs/pl/game.md`. Done when: both say where to set the level and which matches it applies to. Needs T9.3.
 
 ## Decisions
 

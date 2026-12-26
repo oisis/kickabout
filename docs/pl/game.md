@@ -97,6 +97,8 @@ Szybką piłkę trudno zatrzymać w miejscu: im lepsza kontrola zawodnika, tym b
 - [Gra online](online.md) z przypadkowym rywalem albo ze znajomym.
 - [Klub online](club.md): własna drużyna na serwerze. Wymaga konta.
 
+Poziom komputera (łatwy, normalny albo trudny) ustawiasz w Opcjach. Na łatwym komputer wolniej rusza i zawraca, strzela słabiej i bez podkręcania; na trudnym podaje tylko do przodu, więc szybciej atakuje. Poziom działa w meczach, które grasz z komputerem: towarzyskich, w rozgrywkach i w karierze grającego trenera. Mecze o nagrodę, gra online, kariera trenera i mecze komputer kontra komputer są zawsze na normalnym.
+
 ## Drużyny
 
 - Osiem krajów (Anglia, Hiszpania, Niemcy, Włochy, Francja, Holandia, Portugalia i Polska) ma po 4 ligi z 12 klubami, łącznie 384 kluby.
