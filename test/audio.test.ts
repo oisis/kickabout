@@ -2,7 +2,8 @@ import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import { readdirSync, readFileSync } from "node:fs";
-import { stoppage, H, M, W, type State } from "../src/sim.ts";
+import { stoppage, step, H, M, W, type State } from "../src/sim.ts";
+import { cpuInput } from "../src/ai.ts";
 import { TEAMS, teamSetup } from "../src/data.ts";
 import type { MatchRun } from "../src/match.ts";
 
@@ -650,4 +651,25 @@ test("the match is the same with sound and without", async () => {
   }
   assert.ok(claps > 0);
   assert.deepEqual(loud.run.s, quiet.run.s);
+});
+
+test("a spectator back from the background hears the last second, not everything he missed at once", async () => {
+  const { run } = await computerMatch(34);
+  const missed = 60 * 60; // a minute of frames that came while the page was hidden
+  const theirs = structuredClone(run.s);
+  const frames = new Map<number, [number, number]>();
+  for (let i = 0; i < missed; i++) {
+    const words: [number, number] = [cpuInput(theirs, 0), cpuInput(theirs, 1)];
+    frames.set(theirs.frame, words);
+    step(theirs, words);
+  }
+  (run as any).controls = { bits: () => 0 };
+  Object.assign(run.spec, { watch: true, net: { side: 0, delay: 12, frames, input() {}, check() {} } });
+  heard.length = 0;
+  run.update(250);
+  assert.ok(run.s.frame > missed - 15, `caught up to frame ${run.s.frame}`);
+  assert.ok(count(heard, "crowdLevel") <= 4, "a level every 15 frames, for one second");
+  assert.ok(count(heard, "kick") <= 5, `${count(heard, "kick")} kicks at once`);
+  while (frames.size) run.update(TICK);
+  assert.deepEqual(run.s, theirs, "the match itself misses nothing");
 });

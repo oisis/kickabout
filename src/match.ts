@@ -87,7 +87,7 @@ export class MatchRun {
     // Step only on frames the server delivered; run extra steps if we fell behind.
     while (net.frames.has(this.s.frame) && (this.acc >= DT || net.frames.size > net.delay + 2)) {
       const k = this.s.frame;
-      this.advance(net.frames.get(k)!);
+      this.advance(net.frames.get(k)!, net.frames.size > TICK_HZ);
       net.frames.delete(k);
       net.input(k + net.delay, this.controls.bits(0) | this.take(net.side));
       if (k % HASH_EVERY === 0) net.check(k, this.s);
@@ -96,7 +96,8 @@ export class MatchRun {
     this.acc = Math.min(this.acc, 2 * DT);
   }
 
-  private advance(inputs: number[]) {
+  /** One tick; `quiet` when far behind (a spectator back from the background), or all it missed would sound at once. */
+  private advance(inputs: number[], quiet = false) {
     const s = this.s, before = { speed: isqrt(s.ball.vx ** 2 + s.ball.vy ** 2), owner: s.ownerTeam, idx: s.ownerIdx,
       fouls: s.stats.fouls[0] + s.stats.fouls[1], sliding: !!s.adv || s.teams.some((men) => men.some((p) => p.slide > 0)) };
     if (s.frame % SNAP_EVERY === 0) {
@@ -109,7 +110,7 @@ export class MatchRun {
     this.log.push(inputs);
     if (this.spec.record && s.phase !== 'end') this.recorded.push(inputs[0]);
     step(s, inputs);
-    this.sounds(before);
+    if (quiet) this.wasPhase = s.phase; else this.sounds(before);
     if (s.event === 'goal' && s.eventFrame === s.frame && s.period < 4) this.pendingGoal = s.frame;
     if (this.pendingGoal >= 0 && s.frame >= this.pendingGoal + REPLAY_AFTER) {
       const g = s.stats.goals[s.stats.goals.length - 1];
