@@ -337,13 +337,13 @@ export function clubs(db: DatabaseSync, now = () => Date.now()) {
         if (replaying.has(u)) fail('busy'); // one at a time; the match is not used up
         replaying.add(u);
         try {
-          const b = await c.body(500_000); // a 20-minute match is some 40 KB
+          let b = await c.body(500_000); // a 20-minute match is some 40 KB
           if (b.sim !== SIM_VERSION) fail('update'); // checked again (a deployment may fall mid-match), before the match is used up
           const r = db.prepare('SELECT * FROM cpu_matches WHERE id = ? AND user_id = ? AND done = 0 AND created > ?').get(m[1], u, now() - 6 * 3600_000) as { seed: number; setup: string; own: number; opp: number } | undefined ?? fail('match');
           db.prepare('UPDATE cpu_matches SET done = 1 WHERE id = ?').run(m[1]); // one attempt per match
           const setup = JSON.parse(r.setup), s = newMatch(r.seed, cpuSetup(setup));
           const words = unpack(b.inputs, setup.minutes * 60 * 60 * 3); // generous: pauses and stoppage
-          b.inputs = null; // many replays may run side by side: none keeps its request in memory
+          b = null; // many replays may run side by side: none keeps its request in memory
           let steps = 0;
           for (let k = 0; k < words.length; k += 2) {
             for (let i = 0; i < words[k + 1] && s.phase !== 'end'; i++) {
