@@ -324,6 +324,7 @@ async function bothFinish(name: string, a: Device, b: Device, leave = true) {
   check(`${name}: no desync/disconnect`, sa.status === 'playing' && sb.status === 'playing', `${sa.status}/${sb.status} ${sa.message ?? ''}${sb.message ?? ''}`);
   a.snap(`${name}-koniec`); b.snap(`${name}-koniec`);
   if (leave) { await a.tap('Dalej').catch(() => {}); await b.tap('Dalej').catch(() => {}); }
+  return sa;
 }
 
 // ---------- online club (website account + app) ----------
@@ -614,8 +615,8 @@ async function main() {
   if (await waitFor('3: substitution on both', 5_000, async () => (await asked(A)) && (await asked(B)))) check('3: substitution on both', true);
   await B.tap('← Wstecz'); await B.tap('Wznów');
   await waitFor('3: resumed on both', 5_000, async () => !(await A.state()).paused && !(await B.state()).paused);
-  await bothFinish('online-pokoj', A, B);
-  check('3: substitution made', (await A.state()).subsLeft[1] === 4);
+  const played = await bothFinish('online-pokoj', A, B);
+  check('3: substitution made', played.subsLeft[1] === 4);
 
   log('4. Online: szybka gra, B czeka z dogrywką i karnymi');
   await sleep(1500);
