@@ -123,4 +123,6 @@ You start in any division of one of the eight countries, either as a player-mana
 
 The game follows the system language and falls back to English. You can change it under Options. The translations are in `src/lang.ts`.
 
-Kicks, the whistle, crowd noise and the menu music are CC0 recordings listed in [public/audio/CREDITS.md](../public/audio/CREDITS.md). If a file is missing, the game synthesises the sound.
+In a match you hear kicks, slides, the keeper's catch, the ball in the net and the referee's whistle. The crowd gets louder as the ball nears a goal, cheers a goal, groans at a save and now and then claps in rhythm while play is in midfield. The crowd is silent in the menus, and all sound stops while the game is in the background. There is no commentator. Sound and menu music have separate switches under Options.
+
+The recordings are CC0 and listed in [public/audio/CREDITS.md](../public/audio/CREDITS.md). The game synthesises the ball hitting the post or the bar. If the file for a kick, the whistle, the crowd or the menu music is missing, it synthesises that sound too; the slide, the net, the catch and the clapping stay silent.

@@ -123,4 +123,6 @@ Zaczynasz w dowolnej lidze jednego z ośmiu krajów: jako grający trener, któr
 
 Gra używa języka systemu, a gdy go nie obsługuje, angielskiego. Język zmienisz w Opcjach. Tłumaczenia są w `src/lang.ts`.
 
-Kopnięcia, gwizdek, trybuny i muzyka w menu to nagrania na licencji CC0, wymienione w [public/audio/CREDITS.md](../../public/audio/CREDITS.md). Gdy brakuje pliku, gra syntezuje dźwięk.
+W meczu słychać kopnięcia, wślizgi, chwyt bramkarza, piłkę w siatce i gwizdek sędziego. Kibice są tym głośniejsi, im bliżej bramki jest piłka: cieszą się z gola, jęczą po obronie, a czasem klaszczą w rytm, gdy gra toczy się w środku pola. W menu kibiców nie słychać, a gdy gra jest w tle, milknie cały dźwięk. Komentatora nie ma. Dźwięk i muzyka w menu mają osobne przełączniki w Opcjach.
+
+Nagrania są na licencji CC0 i wymienione w [public/audio/CREDITS.md](../../public/audio/CREDITS.md). Uderzenie w słupek lub poprzeczkę gra syntezuje. Gdy brakuje pliku kopnięcia, gwizdka, kibiców albo muzyki, gra syntezuje także ten dźwięk; wślizg, siatka, chwyt i klaskanie są wtedy nieme.
