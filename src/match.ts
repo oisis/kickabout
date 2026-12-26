@@ -1,7 +1,7 @@
 // Runs one match: feeds the simulation (local players, CPU or the lockstep
 // server), records inputs for replays and highlights, and derives sounds from
 // state changes so the simulation itself stays pure.
-import { newMatch, step, minute, TICK_HZ, CMD_PAUSE, HASH_EVERY, SIM_VERSION, cmd, isqrt, H, type State, type MatchSetup } from './sim.ts';
+import { newMatch, step, minute, TICK_HZ, CMD_PAUSE, HASH_EVERY, SIM_VERSION, cmd, isqrt, stoppage, H, type State, type MatchSetup } from './sim.ts';
 import { type TeamDef, kitsFor, keepersFor, teamSetup } from './data.ts';
 import { type Options, customTactics } from './store.ts';
 import { cpuInput, NORMAL } from './ai.ts';
@@ -96,7 +96,7 @@ export class MatchRun {
   }
 
   private advance(inputs: number[]) {
-    const s = this.s, before = { speed: isqrt(s.ball.vx ** 2 + s.ball.vy ** 2), owner: s.ownerTeam };
+    const s = this.s, before = { speed: isqrt(s.ball.vx ** 2 + s.ball.vy ** 2), owner: s.ownerTeam, idx: s.ownerIdx };
     if (s.frame % SNAP_EVERY === 0) {
       this.snaps.push(structuredClone(s));
       if (this.snaps.length > KEEP_SNAPS) this.snaps.shift();
@@ -142,16 +142,20 @@ export class MatchRun {
     }
   }
 
-  private sounds(before: { speed: number; owner: number }) {
+  private sounds(before: { speed: number; owner: number; idx: number }) {
     const s = this.s, b = s.ball, speed = isqrt(b.vx ** 2 + b.vy ** 2);
     if (s.ownerTeam < 0 && speed > before.speed + 80) sfx.kick(Math.min(1, speed / 500));
     if (this.wasPhase === 'kickoff' && s.phase === 'play') sfx.whistle(1);
     this.wasPhase = s.phase;
+    // 18 is a slide's first tick: the next one played counts it down, a paused or stopped match keeps it.
+    if (!s.paused && s.phase === 'play' && s.teams.some((men) => men.some((p) => p.slide === 18))) sfx.slide();
+    // Into the keeper's hands: not at his feet, not a restart, not when he already had it.
+    if (s.ownerIdx === 0 && !s.noHands && !stoppage(s) && (before.idx !== 0 || before.owner !== s.ownerTeam)) sfx.keeperCatch();
     if (s.frameHit === s.frame) sfx.post(Math.min(1, speed / 300));
     if (s.eventFrame === s.frame && s.eventFrame !== this.lastEvent) {
       this.lastEvent = s.eventFrame;
       const e = s.event;
-      if (e === 'goal') { sfx.cheer(); if (s.period < 4) sfx.whistle(1); }
+      if (e === 'goal') { sfx.net(); sfx.cheer(); if (s.period < 4) sfx.whistle(1); }
       else if (e === 'half' || e === 'et' || e === 'shootout') sfx.whistle(2);
       else if (e === 'end') sfx.whistle(3);
       else if (e === 'foul' || e === 'yellow' || e === 'red' || e === 'penalty' || e === 'free' || e === 'offside') sfx.whistle(1);

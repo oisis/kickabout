@@ -9,7 +9,8 @@ let crowdWant: number | null = null; // the last level asked for
 let music: { stop: () => void; synth: boolean } | null = null;
 export const audio = { sound: true, music: true, duck: 1 }; // duck < 1: the crowd is quieter during a voice chat
 
-const FILES = { kick: 'kick.ogg', kick2: 'kick2.ogg', whistle: 'whistle.ogg', goal: 'goal.ogg', crowd: 'crowd.ogg', menu: 'menu.ogg' };
+const FILES = { kick: 'kick.ogg', kick2: 'kick2.ogg', whistle: 'whistle.ogg', goal: 'goal.ogg', crowd: 'crowd.ogg', menu: 'menu.ogg',
+  slide: 'slide.ogg', net: 'net.ogg', catch: 'catch.ogg', groan: 'groan.ogg' };
 type Sample = keyof typeof FILES;
 const samples: Partial<Record<Sample, AudioBuffer>> = {};
 
@@ -18,8 +19,7 @@ for (const ev of ['pointerdown', 'keydown']) {
   addEventListener(ev, () => {
     if (unlocked) return;
     unlocked = true;
-    const c = ac();
-    if (c) load(c);
+    ac();
     menuMusic(wantMusic);
   }, { capture: true });
 }
@@ -45,6 +45,7 @@ function ac(): AudioContext | null {
     noise = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
     const d = noise.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    load(ctx);
   }
   if (ctx.state === 'suspended') ctx.resume().catch(() => {});
   return ctx;
@@ -145,9 +146,14 @@ export function cheer() {
   if (c) noiseBurst(c, 0.35, 900, 0.15, 2.8);
 }
 
-/** A disappointed "ooh": the cheer, quieter and lower. */
+// No synthesised fallback for these three: silent without their recording.
+export function slide() { play('slide', 0.35); }
+export function net() { play('net', 0.6); }
+export function keeperCatch() { play('catch', 0.5); }
+
+/** A disappointed "ooh". */
 export function groan() {
-  if (play('goal', 0.25, 0.75)) return;
+  if (play('groan', 0.4)) return;
   const c = audio.sound && ac();
   if (c) noiseBurst(c, 0.15, 400, 0.1, 1.2);
 }
