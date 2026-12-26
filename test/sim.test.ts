@@ -1306,6 +1306,7 @@ test('offside position (Law 11): level is onside, and nobody is offside in his o
 
 test('a forward caught offside goes back onside; after the kick one who was onside runs on, the other does not', () => {
   const s = attack();
+  s.tactics = structuredClone(s.tactics); // the built-in tactics are shared by every test
   for (const i of [9, 10]) s.tactics[0][s.tactic[0]][i] = [s.tactics[0][s.tactic[0]][i][0], 950];
   Object.assign(s.teams[0][10], { y: 20 * M });
   for (let i = 0; i < 300; i++) step(s, [0, 0]);
@@ -1376,7 +1377,9 @@ function ballTo(s: State, t: number, i: number) {
 test('offside (Law 11): a passed ball to a man beyond the line is an offence; level, own half and no touch are not', () => {
   const s = offsideScene({ from: 32 * M });
   step(s, [KICK, 0]);
-  for (let i = 0; i < 90 && s.phase === 'play'; i++) step(s, [0, 0]);
+  step(s, [0, 0]);
+  assert.equal(s.passTo, 10);
+  ballTo(s, 0, 10);
   assert.equal(s.event, 'offside');
   assert.deepEqual(s.stats.offsides, [1, 0]);
 
@@ -2225,6 +2228,17 @@ function charged(s: State, level: number): Record<number, number> {
   }
   return n;
 }
+
+test('only the easy computer leaves its own shot alone: running after the ball would bend it too', () => {
+  // A shot heading wide of the post, with the steered man beside its path.
+  const s = cast([[0, 10, W / 2 - 8 * M, 20 * M]]);
+  Object.assign(s, { frame: 100, ownerTeam: -1, ownerIdx: -1, lastTouch: 0, lastIdx: 9, controlled: [10, 1], after: { team: 0, ticks: 20 } });
+  Object.assign(s.ball, { x: W / 2 + 6 * M, y: 20 * M, vx: 0, vy: -400 });
+  for (let f = 100; f < 103; f++) {
+    s.frame = f;
+    assert.deepEqual([0, 1, 2].map((level) => cpuInput(s, 0, true, level)), [0, LEFT, LEFT]);
+  }
+});
 
 test('the computer finishes the kick it started: a long shot stays a shot, a short pass stays a pass', () => {
   const holder = (x: number, out: number, more: number[][] = []) => {

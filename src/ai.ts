@@ -89,9 +89,9 @@ export function cpuInput(s: State, t: number, subs = true, level = NORMAL): numb
   const sub = subs ? substitution(s, t) : 0;
   if (sub || s.phase !== 'play') return sub;
   if (restartWaits(s) && s.set!.type !== 'penalty') return takeRestart(s, t);
-  if (L.bend && s.after && s.after.team === t && s.after.ticks > 0 && s.ownerTeam < 0) {
+  if (s.after && s.after.team === t && s.after.ticks > 0 && s.ownerTeam < 0) {
     const bend = bendShot(s, t);
-    if (bend >= 0) return bend;
+    if (bend >= 0) return L.bend ? bend : 0; // running after the ball would bend it too
   }
   const me = s.teams[t][s.controlled[t]], b = s.ball, a = atk(s, t);
   const held = s.prevInput[t] & KICK;

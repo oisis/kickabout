@@ -37,6 +37,10 @@ test('options stored without a level, or with an unknown one, load as normal', (
     saveOptions({ ...DEFAULT_OPTIONS, level: level! });
     assert.equal(options().level, NORMAL);
   }
+  for (const level of [0, 2]) {
+    saveOptions({ ...DEFAULT_OPTIONS, level });
+    assert.equal(options().level, level, 'a chosen level is kept');
+  }
   stored.delete('kickabout.options');
 });
 
