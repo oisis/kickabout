@@ -467,8 +467,8 @@ test("the clapping is quieter during a voice chat", async (t) => {
   a.audio.duck = 0.4;
   a.clap();
   const [loud, quiet] = a.sources.map(a.level);
-  assert.equal(loud, 0.3);
-  assert.ok(Math.abs(quiet - 0.12) < 1e-9);
+  assert.equal(loud, 0.15);
+  assert.ok(Math.abs(quiet - 0.06) < 1e-9);
 });
 
 test("the clapping fades out when told to and when the match is left, not on a new crowd level", async (t) => {
@@ -479,7 +479,7 @@ test("the clapping fades out when told to and when the match is left, not on a n
     a.clap();
     const clap = a.sources.filter((s) => s.buffer?.name === "clap.ogg").at(-1)!;
     a.crowdLevel(0.5);
-    assert.deepEqual([clap.stopped, a.level(clap)], [false, 0.3]);
+    assert.deepEqual([clap.stopped, a.level(clap)], [false, 0.15]);
     stop();
     assert.deepEqual([clap.stopped, a.level(clap)], [true, 0]);
   }

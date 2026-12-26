@@ -160,7 +160,7 @@ export function groan() {
 
 let clapping: ReturnType<typeof play> = null;
 /** The crowd claps in rhythm over the bed. */
-export function clap() { clapping = play('clap', 0.3 * audio.duck); }
+export function clap() { clapping = play('clap', 0.15 * audio.duck); }
 /** Fade the clapping out quickly: it does not go on over a goal, a whistle or the end of a match. */
 export function stopClap() {
   if (!clapping) return;
