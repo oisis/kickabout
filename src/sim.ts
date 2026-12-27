@@ -148,7 +148,7 @@ export interface State {
   shot?: { team: number; idx: number } | null;
   /** Bit i: player i of `offsideTeam` was in an offside position when a team-mate last played the ball. */
   offside?: number;
-  /** y of the offside line as last judged, and the line and attacking team of the last offside whistle (render.ts). */
+  /** y of the offside line as last judged, and the line and attacking team of the last offside whistle. */
   judgedLine?: number;
   offsideCall?: { team: number; y: number };
   /** Stays through a keeper's parry or block; only a deliberate play by the other side ends the judgement. */
@@ -1133,7 +1133,7 @@ function control(s: State, t: number, p: Player, inp: number) {
   }
 }
 
-export function passTarget(s: State, t: number, p: Player): Player | null {
+function passTarget(s: State, t: number, p: Player): Player | null {
   let best: Player | null = null, bestCos = 820, onside = false; // within ~35° of facing
   const off = offsideMen(s, t);
   for (const [i, q] of s.teams[t].entries()) {

@@ -2,7 +2,7 @@
 // Reads state only; camera smoothing lives here and never feeds back into the sim.
 import {
   type State, type Player, W, H, M, GOAL_HALF, CROSSBAR, BOX_HALF, BOX_DEPTH,
-  AREA_HALF, AREA_DEPTH, CIRCLE_R, PEN_SPOT, LINE_HALF, minute, restartWaits, passTarget, LABELLED,
+  AREA_HALF, AREA_DEPTH, CIRCLE_R, PEN_SPOT, LINE_HALF, minute, restartWaits, LABELLED,
 } from './sim.ts';
 import { type Controls, STICK_R, PAUSE_BTN, MIC_BTN, SHOT_BTN, PASS_BTN, inset, place } from './input.ts';
 import type { MatchInfo } from './store.ts';
@@ -42,15 +42,10 @@ export function render(ctx: CanvasRenderingContext2D, s: State, info: MatchInfo,
   ctx.setTransform(k, 0, 0, k, cw / 2 - cam.x * k, ch / 2 - cam.y * k);
   surroundings(ctx, info, sees);
   pitch(ctx, s.pitch);
-  const event = s.frame - s.eventFrame;
-  offsideMark(ctx, s, sees, event);
-  const aim = humanAim(s, view);
-  for (const { team, from, to } of aim) targetMark(ctx, s, team, from, to);
   const things: [number, () => void][] = [[ballDepth(s), () => ball(ctx, s)]];
   s.teams.forEach((team, t) => team.forEach((p, i) => { if (!p.off) things.push([p.y, () => player(ctx, s, info, view, p, t, i)]); }));
   things.sort((a, z) => a[0] - z[0]).forEach(([, draw]) => draw());
   goalFrame(ctx, H); // near crossbar is drawn over players
-  restartArrow(ctx, s, view);
 
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0); // the screen layer is laid out in CSS px
   hud(ctx, s, info, cw / dpr, ch / dpr, view);
@@ -58,75 +53,11 @@ export function render(ctx: CanvasRenderingContext2D, s: State, info: MatchInfo,
 }
 
 type Rect = [left: number, top: number, right: number, bottom: number];
-type Spot = { x: number; y: number };
-
-/** For every human with the ball in open play or at a restart: the team-mate a pass would go to now. */
-function humanAim(s: State, view: View) {
-  const out: { team: number; from: Spot; to: Spot }[] = [];
-  view.humans.forEach((human, t) => {
-    const i = s.controlled[t];
-    if (!human || s.phase !== 'play' || s.pk || s.ownerTeam !== t || s.ownerIdx !== i) return;
-    if (s.hold[t] >= 9 && !inHands(s)) return; // a shot is being charged
-    const to = passTarget(s, t, s.teams[t][i]);
-    if (to) out.push({ team: t, from: s.ball, to });
-  });
-  return out;
-}
-
-/** Dashed ring under the pass target and, in open play, a dotted line to him. */
-function targetMark(ctx: CanvasRenderingContext2D, s: State, team: number, from: Spot, to: Spot) {
-  ctx.save();
-  ctx.lineCap = 'round';
-  if (!(restartWaits(s) && s.set!.team === team)) { // at a restart the arrow says it
-    const d = Math.hypot(to.x - from.x, to.y - from.y) || 1, stop = Math.max(0, d - 1.1 * M) / d;
-    ctx.setLineDash([0.02 * M, 0.45 * M]);
-    ctx.beginPath(); ctx.moveTo(from.x, from.y);
-    ctx.lineTo(from.x + (to.x - from.x) * stop, from.y + (to.y - from.y) * stop);
-    inked(ctx, WHITE, 0.17 * M, 0.27 * M);
-  }
-  ctx.translate(to.x, to.y); ctx.scale(U, U);
-  ctx.setLineDash([7, 6]);
-  ctx.beginPath(); ctx.ellipse(0, 0, 24, 10.5, 0, 0, Math.PI * 2);
-  inked(ctx, WHITE, 3, 6);
-  ctx.restore();
-}
 
 /** Strokes the current path in a colour over an ink edge, so it reads on every surface. */
 function inked(ctx: CanvasRenderingContext2D, color: string, width: number, edge: number) {
   ctx.strokeStyle = INK; ctx.lineWidth = edge; ctx.stroke();
   ctx.strokeStyle = color; ctx.lineWidth = width; ctx.stroke();
-}
-
-/** A restart waiting for a human's kick: an arrow from the ball where it will go. */
-function restartArrow(ctx: CanvasRenderingContext2D, s: State, view: View) {
-  const r = s.set;
-  if (!restartWaits(s) || !view.humans[r!.team] || r!.idx !== s.controlled[r!.team]) return;
-  const p = s.teams[r!.team][r!.idx], b = s.ball;
-  const to = humanAim(s, view).find((a) => a.team === r!.team)?.to;
-  let dx = to ? to.x - b.x : p.fx, dy = to ? to.y - b.y : p.fy;
-  const d = Math.hypot(dx, dy) || 1;
-  dx /= d; dy /= d;
-  const start = 0.8 * M + Math.max(0, -dy) * 2.8 * M; // aimed up the screen it starts above the taker
-  const len = Math.max(start + 1.8 * M, to ? Math.min(d - 1.2 * M, 6 * M) : 4 * M);
-  const at = (along: number, side = 0): [number, number] => [b.x + dx * along - dy * side, b.y + dy * along + dx * side];
-  ctx.save();
-  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-  ctx.beginPath(); ctx.moveTo(...at(start)); ctx.lineTo(...at(len - 0.4 * M));
-  inked(ctx, SUN, 0.23 * M, 0.42 * M);
-  ctx.beginPath(); ctx.moveTo(...at(len + 0.25 * M)); ctx.lineTo(...at(len - 0.5 * M, 0.45 * M)); ctx.lineTo(...at(len - 0.5 * M, -0.45 * M)); ctx.closePath();
-  ctx.lineWidth = 0.18 * M; ctx.strokeStyle = INK; ctx.stroke();
-  ctx.fillStyle = SUN; ctx.fill();
-  ctx.restore();
-}
-
-/** After an offside whistle: the offside line and the shaded ground beyond it, for 1.5 s. */
-function offsideMark(ctx: CanvasRenderingContext2D, s: State, [left, top, right, bottom]: Rect, age: number) {
-  if (s.event !== 'offside' || age >= 90 || !s.offsideCall) return;
-  const { team, y } = s.offsideCall, up = s.sides[team] === -1;
-  ctx.fillStyle = 'rgba(11,31,23,0.16)';
-  ctx.fillRect(left, up ? top : y, right - left, up ? y - top : bottom - y);
-  ctx.beginPath(); ctx.moveTo(left, y); ctx.lineTo(right, y);
-  inked(ctx, SUN, 0.2 * M, 0.36 * M);
 }
 
 // Surroundings: a margin of grass, the advertising boards, then the crowd.

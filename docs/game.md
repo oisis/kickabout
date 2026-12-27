@@ -13,9 +13,9 @@
 
 The longer you hold SHOOT, the harder and higher the shot. Without the ball, both buttons make a sliding tackle. The button in the top right corner, Escape, P or Start pauses the match. When one person plays, both sets of keys work.
 
-A ring and a triangle mark the player you control. With the ball at your feet, a dashed ring marks the team-mate a pass would go to.
+A ring and a triangle mark the player you control.
 
-At a kick-off, free kick, corner or throw-in the stick aims and an arrow shows the direction. PASS plays the ball short, SHOOT kicks or throws it further. If you do nothing for 5 seconds, the ball is passed for you. A penalty is always a shot, and is taken for you after 10 seconds. The keeper takes goal kicks by himself.
+At a kick-off, free kick, corner or throw-in the stick aims. PASS plays the ball short, SHOOT kicks or throws it further. If you do nothing for 5 seconds, the ball is passed for you. A penalty is always a shot, and is taken for you after 10 seconds. The keeper takes goal kicks by himself.
 
 For 0.4 s after a kick the stick still affects the ball: sideways bends it, back lifts it and forward keeps it low.
 

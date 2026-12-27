@@ -13,9 +13,9 @@
 
 Im dłużej trzymasz STRZAŁ, tym mocniejszy i wyższy strzał. Bez piłki oba przyciski robią wślizg. Pauzę włącza przycisk w prawym górnym rogu, Escape, P albo Start. Gdy gra jedna osoba, działają oba zestawy klawiszy.
 
-Pierścień i trójkąt oznaczają zawodnika, którym sterujesz. Gdy masz piłkę, przerywany pierścień pokazuje kolegę, do którego poszłoby podanie.
+Pierścień i trójkąt oznaczają zawodnika, którym sterujesz.
 
-Przy rozpoczęciu gry, rzucie wolnym, rożnym i aucie drążek celuje, a strzałka pokazuje kierunek. PODANIE zagrywa krótko, STRZAŁ kopie albo rzuca dalej. Gdy nic nie zrobisz przez 5 sekund, piłka zostanie podana za Ciebie. Rzut karny to zawsze strzał, a po 10 sekundach zawodnik strzela sam. Rzuty od bramki bramkarz wykonuje sam.
+Przy rozpoczęciu gry, rzucie wolnym, rożnym i aucie drążek celuje. PODANIE zagrywa krótko, STRZAŁ kopie albo rzuca dalej. Gdy nic nie zrobisz przez 5 sekund, piłka zostanie podana za Ciebie. Rzut karny to zawsze strzał, a po 10 sekundach zawodnik strzela sam. Rzuty od bramki bramkarz wykonuje sam.
 
 Przez 0,4 s po kopnięciu drążek nadal wpływa na piłkę: w bok ją podkręca, do tyłu podnosi, a do przodu obniża.
 
